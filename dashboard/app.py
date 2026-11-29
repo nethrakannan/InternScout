@@ -1,9 +1,11 @@
 
 import streamlit as st
+import pandas as pd
 
 from src.agent import run_agent
 
 
+# Page configuration
 st.set_page_config(
     page_title="InternScout",
     page_icon="🔎",
@@ -11,6 +13,7 @@ st.set_page_config(
 )
 
 
+# Application heading
 st.title("🔎 InternScout")
 st.subheader("Your Internship Research Assistant")
 
@@ -25,14 +28,17 @@ st.info(
 )
 
 
+# URL input section
 st.markdown("### Enter Internship Webpage URLs")
 
 url_text = st.text_area(
     "Enter one public webpage URL per line:",
-    placeholder="https://example.com/internships"
+    placeholder="https://example.com/internships",
+    height=120
 )
 
 
+# Research button
 if st.button("Start Internship Research", type="primary"):
 
     urls = [
@@ -48,42 +54,55 @@ if st.button("Start Internship Research", type="primary"):
         st.warning("Please enter a maximum of 10 URLs.")
 
     else:
-        with st.spinner("Researching internship webpages..."):
 
-            internships = run_agent(urls)
+        try:
+            with st.spinner("Researching internship webpages..."):
 
-        if internships:
+                internships = run_agent(urls)
 
-            st.success(
-                f"Found {len(internships)} internship record(s)."
+            if internships:
+
+                st.success(
+                    f"Found {len(internships)} internship record(s)."
+                )
+
+                # Convert results into a table
+                st.markdown("### 📋 Internship Search Results")
+
+                results_df = pd.DataFrame(internships)
+
+                st.dataframe(
+                    results_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                # Download results as CSV
+                csv_file = results_df.to_csv(
+                    index=False
+                ).encode("utf-8-sig")
+
+                st.download_button(
+                    label="📥 Download Internship Results",
+                    data=csv_file,
+                    file_name="internscout_results.csv",
+                    mime="text/csv"
+                )
+
+            else:
+                st.warning(
+                    "No internship records were extracted. "
+                    "Try another public internship webpage."
+                )
+
+        except Exception as error:
+            st.error(
+                "Something went wrong while researching the webpages."
             )
 
-            st.dataframe(
-                internships,
-                use_container_width=True
-            )
-
-            csv_data = st.session_state.get("results_csv")
-
-            import pandas as pd
-
-            csv_file = pd.DataFrame(internships).to_csv(
-                index=False
-            )
-
-            st.download_button(
-                label="Download Internship Results",
-                data=csv_file,
-                file_name="internscout_results.csv",
-                mime="text/csv"
-            )
-
-        else:
-            st.warning(
-                "No internship records were extracted. "
-                "Try another public internship webpage."
-            )
+            st.caption(f"Error details: {error}")
 
 
+# Footer
 st.markdown("---")
 st.caption("InternScout | Browser Agent Hackathon 2026")
