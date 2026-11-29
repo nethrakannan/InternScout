@@ -41,7 +41,7 @@ st.info(
 
 st.markdown("## 🎯 Tell us what you are looking for")
 
-with st.form("internship_preferences"):
+with st.form("internship_preferences_form"):
 
     domain = st.selectbox(
         "1. Internship domain",
@@ -164,7 +164,9 @@ if submitted:
             "no_fee_required": no_fee
         }
 
-        st.session_state["internship_preferences"] = preferences
+        # Use a separate key for storing preferences.
+        # Do not use the form's widget key.
+        st.session_state["saved_internship_preferences"] = preferences
 
         try:
 
