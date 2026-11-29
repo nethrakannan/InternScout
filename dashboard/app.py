@@ -5,7 +5,10 @@ import pandas as pd
 from src.agent import run_agent
 
 
-# Page configuration
+# -----------------------------
+# PAGE CONFIGURATION
+# -----------------------------
+
 st.set_page_config(
     page_title="InternScout",
     page_icon="🔎",
@@ -13,7 +16,10 @@ st.set_page_config(
 )
 
 
-# Application heading
+# -----------------------------
+# APPLICATION HEADER
+# -----------------------------
+
 st.title("🔎 InternScout")
 st.subheader("Your Internship Research Assistant")
 
@@ -24,11 +30,15 @@ st.write(
 
 st.info(
     "InternScout only researches public webpages. "
-    "It never submits applications or makes payments."
+    "It never submits applications, sends messages, "
+    "or makes payments."
 )
 
 
-# URL input section
+# -----------------------------
+# URL INPUT
+# -----------------------------
+
 st.markdown("### Enter Internship Webpage URLs")
 
 url_text = st.text_area(
@@ -38,8 +48,11 @@ url_text = st.text_area(
 )
 
 
-# Research button
-if st.button("Start Internship Research", type="primary"):
+# -----------------------------
+# RESEARCH BUTTON
+# -----------------------------
+
+if st.button("🔎 Start Internship Research", type="primary"):
 
     urls = [
         url.strip()
@@ -54,7 +67,6 @@ if st.button("Start Internship Research", type="primary"):
         st.warning("Please enter a maximum of 10 URLs.")
 
     else:
-
         try:
             with st.spinner("Researching internship webpages..."):
 
@@ -66,11 +78,11 @@ if st.button("Start Internship Research", type="primary"):
                     f"Found {len(internships)} internship record(s)."
                 )
 
-                # Convert results into a table
                 st.markdown("### 📋 Internship Search Results")
 
                 results_df = pd.DataFrame(internships)
 
+                # Display internship records
                 st.dataframe(
                     results_df,
                     use_container_width=True,
@@ -96,13 +108,21 @@ if st.button("Start Internship Research", type="primary"):
                 )
 
         except Exception as error:
+
             st.error(
-                "Something went wrong while researching the webpages."
+                "Something went wrong while researching "
+                "the webpages."
             )
 
             st.caption(f"Error details: {error}")
 
 
-# Footer
+# -----------------------------
+# FOOTER
+# -----------------------------
+
 st.markdown("---")
-st.caption("InternScout | Browser Agent Hackathon 2026")
+
+st.caption(
+    "InternScout | Browser Agent Hackathon 2026"
+)
