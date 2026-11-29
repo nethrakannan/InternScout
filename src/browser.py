@@ -1,10 +1,5 @@
 
-from urllib.parse import (
-    quote_plus,
-    urlsplit,
-    parse_qs,
-    unquote
-)
+from urllib.parse import urlsplit
 
 from playwright.sync_api import (
     sync_playwright,
@@ -15,248 +10,140 @@ from .safety import is_safe_public_url, MAX_PAGES_PER_RUN
 from .logger import log_page_visit, log_error
 
 
-SEARCH_ENGINES = [
-    {
-        "name": "Bing",
-        "url": "https://www.bing.com/search?q=",
-        "selector": "li.b_algo h2 a"
-    },
-    {
-        "name": "DuckDuckGo",
-        "url": "https://html.duckduckgo.com/html/?q=",
-        "selector": "a.result__a"
-    }
-]
+# Selected public internship listing sources
+
+PUBLIC_INTERNSHIP_SOURCES = {
+    "AICTE National Internship Portal":
+        "https://internship.aicte-india.org/internships",
+
+    "Internshala":
+        "https://internshala.com/internships/"
+}
 
 
-def clean_result_url(link):
-    """Remove search-engine redirects and reject unsafe links."""
+def get_selected_source_urls(preferences=None):
+    """Return the configured public internship sources."""
 
-    if not link:
-        return None
-
-    try:
-        parsed = urlsplit(link)
-
-        hostname = (parsed.hostname or "").lower()
-
-        # Decode DuckDuckGo redirect URLs.
-        if hostname.endswith("duckduckgo.com"):
-            redirected = parse_qs(
-                parsed.query
-            ).get("uddg", [])
-
-            if redirected:
-                link = unquote(redirected[0])
-
-        parsed = urlsplit(link)
-        hostname = (parsed.hostname or "").lower()
-
-        # Ignore search engine links.
-        blocked_domains = [
-            "bing.com",
-            "duckduckgo.com",
-            "google.com"
-        ]
-
-        if any(
-            hostname == domain or hostname.endswith("." + domain)
-            for domain in blocked_domains
-        ):
-            return None
-
-        if not is_safe_public_url(link):
-            return None
-
-        return link
-
-    except (ValueError, AttributeError):
-        return None
+    return list(PUBLIC_INTERNSHIP_SOURCES.values())
 
 
-def search_with_engine(playwright, engine, search_query, max_results):
-    """Try one public search engine."""
+def validate_user_urls(url_text):
+    """Validate URLs pasted by the user."""
 
-    search_url = engine["url"] + quote_plus(search_query)
-
-    browser = playwright.chromium.launch(headless=True)
-
-    try:
-        page = browser.new_page()
-        page.set_default_timeout(15000)
-
-        response = page.goto(
-            search_url,
-            wait_until="domcontentloaded",
-            timeout=20000
-        )
-
-        if response is None:
-            log_error(
-                f"{engine['name']} returned no response."
-            )
-            return []
-
-        if response.status >= 400:
-            log_error(
-                f"{engine['name']} returned HTTP "
-                f"{response.status}."
-            )
-            return []
-
-        page.wait_for_timeout(1500)
-
-        links = page.locator(
-            engine["selector"]
-        ).evaluate_all(
-            "(elements) => elements.map(element => element.href)"
-        )
-
-        discovered_urls = []
-
-        for link in links:
-
-            clean_url = clean_result_url(link)
-
-            if not clean_url:
-                continue
-
-            if clean_url not in discovered_urls:
-                discovered_urls.append(clean_url)
-
-            if len(discovered_urls) >= max_results:
-                break
-
-        log_error(
-            f"{engine['name']} search returned "
-            f"{len(discovered_urls)} usable links."
-        )
-
-        return discovered_urls
-
-    except PlaywrightTimeoutError:
-        log_error(
-            f"{engine['name']} search timed out."
-        )
+    if not isinstance(url_text, str):
         return []
 
-    except Exception as error:
-        log_error(
-            f"{engine['name']} search error: {error}"
-        )
-        return []
+    valid_urls = []
+    seen = set()
 
-    finally:
-        browser.close()
+    for line in url_text.splitlines():
 
+        url = line.strip()
 
-def search_public_webpages(preferences, max_results=10):
-    """Search public webpages using the selected preferences."""
+        if not url:
+            continue
 
-    domain = preferences.get("domain", "internship")
-    skills = preferences.get("skills", "")
-    duration = preferences.get("duration", "Any duration")
-    work_mode = preferences.get("work_mode", "Any mode")
-    stipend = preferences.get("stipend", "Any stipend")
+        if not is_safe_public_url(url):
+            log_error("Rejected an invalid or unsafe URL.")
+            continue
 
-    search_query = (
-        f"{domain} internship {skills} "
-        f"{duration} {work_mode} {stipend} "
-        "internship vacancy"
-    )
+        parsed = urlsplit(url)
 
-    discovered_urls = []
+        if not parsed.hostname or "." not in parsed.hostname:
+            log_error("Rejected a URL without a valid public domain.")
+            continue
 
-    try:
-        with sync_playwright() as playwright:
+        if url not in seen:
+            seen.add(url)
+            valid_urls.append(url)
 
-            for engine in SEARCH_ENGINES:
-
-                log_error(
-                    f"Trying {engine['name']} search."
-                )
-
-                discovered_urls = search_with_engine(
-                    playwright,
-                    engine,
-                    search_query,
-                    max_results
-                )
-
-                if discovered_urls:
-                    break
-
-    except Exception as error:
-        log_error(
-            f"Browser search initialization failed: {error}"
-        )
-
-    return discovered_urls[:max_results]
+    return valid_urls
 
 
 def fetch_webpage(url):
-    """Open one public webpage and retrieve its HTML."""
+    """Open a public webpage and retrieve its HTML."""
 
     if not is_safe_public_url(url):
         log_error("Blocked an unsafe URL.")
         return None
+
+    browser = None
 
     try:
         with sync_playwright() as playwright:
 
             browser = playwright.chromium.launch(headless=True)
 
-            try:
-                page = browser.new_page()
-                page.set_default_timeout(15000)
+            page = browser.new_page()
+            page.set_default_timeout(15000)
 
-                response = page.goto(
-                    url,
-                    wait_until="domcontentloaded",
-                    timeout=20000
+            response = page.goto(
+                url,
+                wait_until="domcontentloaded",
+                timeout=25000
+            )
+
+            if response is None:
+                log_error("Webpage returned no response.")
+                return None
+
+            if response.status >= 400:
+                log_error(
+                    f"Website returned HTTP {response.status}."
                 )
+                return None
 
-                if response is None:
-                    log_error(
-                        "Webpage returned no response."
-                    )
-                    return None
+            # Check the final URL after redirects.
+            if not is_safe_public_url(page.url):
+                log_error("Blocked an unsafe redirected webpage.")
+                return None
 
-                if response.status >= 400:
-                    log_error(
-                        f"Website returned HTTP {response.status}."
-                    )
-                    return None
+            page_text = page.locator("body").inner_text(
+                timeout=10000
+            ).lower()
 
-                # Check the final URL after redirects.
-                if not is_safe_public_url(page.url):
-                    log_error(
-                        "Blocked an unsafe redirected webpage."
-                    )
-                    return None
+            blocked_phrases = [
+                "verify you are human",
+                "complete the captcha",
+                "sign in to continue",
+                "log in to continue"
+            ]
 
-                html = page.content()
+            if any(
+                phrase in page_text
+                for phrase in blocked_phrases
+            ):
+                log_error(
+                    "Login or verification page encountered."
+                )
+                return None
 
-                log_page_visit(page.url)
+            html = page.content()
 
-                return html
+            log_page_visit(page.url)
 
-            finally:
-                browser.close()
+            return html
 
     except PlaywrightTimeoutError:
         log_error("The webpage took too long to load.")
         return None
 
     except Exception as error:
-        log_error(str(error))
+        log_error(f"Browser error: {error}")
         return None
+
+    finally:
+        if browser is not None:
+            browser.close()
 
 
 def fetch_multiple_pages(urls):
     """Fetch a limited number of public webpages."""
 
     results = []
+
+    if not isinstance(urls, (list, tuple)):
+        return results
 
     for url in urls[:MAX_PAGES_PER_RUN]:
 
@@ -268,4 +155,20 @@ def fetch_multiple_pages(urls):
                 "html": html
             })
 
+    log_error(
+        f"Browser fetched {len(results)} webpage(s)."
+    )
+
     return results
+
+
+def search_public_webpages(preferences=None, max_results=10):
+    """
+    Return selected public internship sources.
+
+    This version does not depend on search engines.
+    """
+
+    urls = get_selected_source_urls(preferences)
+
+    return urls[:max_results]
