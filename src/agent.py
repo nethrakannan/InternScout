@@ -2,7 +2,11 @@
 import csv
 from pathlib import Path
 
-from .browser import fetch_multiple_pages, search_public_webpages
+from .browser import (
+    fetch_multiple_pages,
+    search_public_webpages,
+    validate_user_urls
+)
 from .extractor import extract_internships
 from .validator import prepare_internship_record
 from .logger import (
@@ -33,10 +37,7 @@ def remove_duplicates(internships):
 
 
 def check_preference_match(internship, preferences):
-    """
-    Reject only clear contradictions.
-    Keep missing information for manual review.
-    """
+    """Reject clear contradictions and retain unknown details for review."""
 
     reasons = []
 
@@ -100,7 +101,6 @@ def apply_preferences(internships, preferences):
     matching_records = []
 
     for internship in internships:
-
         reasons = check_preference_match(
             internship,
             preferences
@@ -110,7 +110,6 @@ def apply_preferences(internships, preferences):
             continue
 
         record = internship.copy()
-
         record["match_status"] = "Needs review"
 
         record["match_notes"] = (
@@ -170,7 +169,6 @@ def process_webpages(webpages):
     all_internships = []
 
     for webpage in webpages:
-
         extracted = extract_internships(
             webpage["html"],
             webpage["url"]
@@ -181,7 +179,6 @@ def process_webpages(webpages):
     valid_internships = []
 
     for internship in all_internships:
-
         result = prepare_internship_record(internship)
 
         if result["valid"]:
@@ -191,16 +188,32 @@ def process_webpages(webpages):
 
 
 def run_agent(urls):
-    """Research webpages supplied directly by the user."""
+    """Research public URLs supplied by the user."""
 
     log_run_started()
 
     try:
-        webpages = fetch_multiple_pages(urls)
+        # Accept either pasted text or a list of URLs.
+        if isinstance(urls, (list, tuple)):
+            url_text = "\n".join(
+                str(url) for url in urls
+            )
+        elif isinstance(urls, str):
+            url_text = urls
+        else:
+            url_text = ""
+
+        safe_urls = validate_user_urls(url_text)
+
+        if not safe_urls:
+            log_error("No valid public URLs were supplied.")
+            save_results([])
+            return []
+
+        webpages = fetch_multiple_pages(safe_urls)
         internships = process_webpages(webpages)
 
         save_results(internships)
-
         log_run_completed()
 
         return internships
@@ -211,7 +224,7 @@ def run_agent(urls):
 
 
 def run_preference_search(preferences):
-    """Discover public webpages using user preferences."""
+    """Research the configured public internship sources."""
 
     log_run_started()
 
@@ -222,7 +235,7 @@ def run_preference_search(preferences):
         )
 
         if not discovered_urls:
-            log_error("No public internship webpages were discovered.")
+            log_error("No public internship sources were available.")
             save_results([])
             return []
 
@@ -236,7 +249,6 @@ def run_preference_search(preferences):
         )
 
         save_results(matching_internships)
-
         log_run_completed()
 
         return matching_internships
