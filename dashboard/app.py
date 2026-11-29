@@ -2,11 +2,19 @@
 import streamlit as st
 import pandas as pd
 
+from src.agent import run_preference_search
+
+
+# -----------------------------
+# PAGE CONFIGURATION
+# -----------------------------
+
 st.set_page_config(
     page_title="InternScout",
     page_icon="🔎",
     layout="wide"
 )
+
 
 # -----------------------------
 # HEADER
@@ -16,14 +24,16 @@ st.title("🔎 InternScout")
 st.subheader("Your Internship Research Assistant")
 
 st.write(
-    "Find internship opportunities that match "
+    "Discover internship opportunities based on "
     "your interests, skills and preferences."
 )
 
 st.info(
-    "Tell us what kind of internship you are looking for. "
-    "InternScout is designed to research public webpages only."
+    "InternScout researches public webpages only. "
+    "It never submits applications, sends messages "
+    "or makes payments."
 )
+
 
 # -----------------------------
 # USER PREFERENCES
@@ -112,7 +122,8 @@ with st.form("internship_preferences"):
     )
 
     no_fee = st.checkbox(
-        "Only show opportunities where no application or registration fee is required"
+        "Only show opportunities where no application "
+        "or registration fee is required"
     )
 
     submitted = st.form_submit_button(
@@ -121,8 +132,9 @@ with st.form("internship_preferences"):
         use_container_width=True
     )
 
+
 # -----------------------------
-# HANDLE SUBMISSION
+# SEARCH INTERNSHIPS
 # -----------------------------
 
 if submitted:
@@ -134,13 +146,16 @@ if submitted:
     )
 
     if not selected_domain:
-        st.warning("Please enter your preferred internship domain.")
+
+        st.warning(
+            "Please enter your preferred internship domain."
+        )
 
     else:
 
         preferences = {
             "domain": selected_domain,
-            "skills": skills.strip() or "Not specified",
+            "skills": skills.strip(),
             "duration": duration,
             "work_mode": work_mode,
             "stipend": stipend,
@@ -151,27 +166,73 @@ if submitted:
 
         st.session_state["internship_preferences"] = preferences
 
-        st.success("Your internship preferences have been saved!")
+        try:
 
-        st.markdown("### Your Selected Preferences")
+            with st.spinner(
+                "🔎 Searching public internship webpages..."
+            ):
 
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {"Preference": key.replace("_", " ").title(),
-                     "Your Choice": str(value)}
-                    for key, value in preferences.items()
-                ]
-            ),
-            use_container_width=True,
-            hide_index=True
-        )
+                internships = run_preference_search(
+                    preferences
+                )
 
-        st.warning(
-            "Preference form is ready. Automatic website discovery "
-            "and internship searching have not been connected yet. "
-            "No internship results have been verified or found by this form."
-        )
+            if internships:
+
+                st.success(
+                    f"Found {len(internships)} internship record(s)."
+                )
+
+                st.markdown(
+                    "### 📋 Internship Research Results"
+                )
+
+                results_df = pd.DataFrame(internships)
+
+                st.dataframe(
+                    results_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                csv_file = results_df.to_csv(
+                    index=False
+                ).encode("utf-8-sig")
+
+                st.download_button(
+                    label="📥 Download Internship Results",
+                    data=csv_file,
+                    file_name="internscout_results.csv",
+                    mime="text/csv"
+                )
+
+                st.caption(
+                    "Please review each original listing. "
+                    "Extracted opportunities are not automatically "
+                    "verified as genuine or fee-free."
+                )
+
+            else:
+
+                st.warning(
+                    "No internship records were extracted. "
+                    "Try different preferences or search again later."
+                )
+
+                st.info(
+                    "Some websites may block automated browsing, "
+                    "or may not provide structured internship data."
+                )
+
+        except Exception as error:
+
+            st.error(
+                "Something went wrong during internship research."
+            )
+
+            st.caption(
+                f"Error details: {error}"
+            )
+
 
 # -----------------------------
 # FOOTER
