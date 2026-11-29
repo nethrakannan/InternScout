@@ -2,12 +2,11 @@
 import streamlit as st
 import pandas as pd
 
-from src.agent import run_preference_search, run_agent
+from src.agent import (
+    run_agent,
+    run_preference_search
+)
 
-
-# -----------------------------
-# PAGE CONFIGURATION
-# -----------------------------
 
 st.set_page_config(
     page_title="InternScout",
@@ -16,78 +15,76 @@ st.set_page_config(
 )
 
 
-# -----------------------------
-# HEADER
-# -----------------------------
+# -------------------------------
+# PAGE HEADER
+# -------------------------------
 
 st.title("🔎 InternScout")
+
 st.subheader("Your Internship Research Assistant")
 
 st.write(
-    "Discover internship opportunities by researching "
-    "selected public internship websites or webpages you provide."
+    "Find internship opportunities by researching "
+    "public internship webpages."
 )
 
 st.info(
     "InternScout researches public webpages only. "
-    "It never submits applications, sends messages, "
-    "creates accounts or makes payments."
+    "It does not submit applications, make payments, "
+    "or bypass website restrictions."
 )
 
 
-# -----------------------------
-# RESEARCH MODE
-# -----------------------------
-
-st.markdown("## 🔍 Choose your research method")
-
-research_mode = st.radio(
-    "How would you like to find internships?",
-    [
-        "Automatic Research",
-        "Paste Internship URLs"
-    ],
-    horizontal=True
-)
-
-
-# -----------------------------
-# RESULTS DISPLAY
-# -----------------------------
+# -------------------------------
+# DISPLAY RESULTS
+# -------------------------------
 
 def display_results(internships):
 
     if internships:
 
         st.success(
-            f"Found {len(internships)} internship record(s)."
+            f"Successfully extracted {len(internships)} "
+            "internship record(s)."
         )
 
-        st.markdown("### 📋 Internship Research Results")
+        dataframe = pd.DataFrame(internships)
 
-        results_df = pd.DataFrame(internships)
+        preferred_columns = [
+            "title",
+            "company",
+            "location",
+            "stipend",
+            "duration",
+            "eligibility",
+            "fee_status",
+            "verification_status",
+            "source_url"
+        ]
+
+        columns = [
+            column
+            for column in preferred_columns
+            if column in dataframe.columns
+        ]
+
+        st.subheader("📋 Internship Results")
 
         st.dataframe(
-            results_df,
+            dataframe[columns],
             use_container_width=True,
             hide_index=True
         )
 
-        csv_file = results_df.to_csv(
+        csv_data = dataframe.to_csv(
             index=False
-        ).encode("utf-8-sig")
+        ).encode("utf-8")
 
         st.download_button(
-            label="📥 Download Internship Results",
-            data=csv_file,
+            label="⬇️ Download Results as CSV",
+            data=csv_data,
             file_name="internscout_results.csv",
             mime="text/csv"
-        )
-
-        st.caption(
-            "Review each original listing carefully. "
-            "Extracted opportunities are not automatically "
-            "verified as genuine or fee-free."
         )
 
     else:
@@ -96,227 +93,275 @@ def display_results(internships):
             "No internship records were extracted."
         )
 
+        st.write(
+            "Possible reasons:"
+        )
+
+        st.markdown(
+            """
+            - The webpage does not contain readable internship details.
+            - The website restricts automated browsing.
+            - The page does not provide the expected information.
+            - The extractor could not identify a valid internship record.
+            """
+        )
+
         st.info(
-            "Some websites may block automated browsing, "
-            "or may not provide structured internship data. "
-            "Try another public webpage."
+            "Try another public internship detail page. "
+            "Only supported and accessible webpages can be processed."
         )
 
 
-# -----------------------------
-# AUTOMATIC RESEARCH
-# -----------------------------
+# -------------------------------
+# RESEARCH MODE
+# -------------------------------
+
+st.divider()
+
+st.header("Find Internship Opportunities")
+
+research_mode = st.radio(
+    "Select Research Mode",
+    [
+        "Automatic Research",
+        "Paste Internship URLs"
+    ],
+    horizontal=True,
+    key="research_mode"
+)
+
+
+# -------------------------------
+# MODE 1: AUTOMATIC RESEARCH
+# -------------------------------
 
 if research_mode == "Automatic Research":
 
-    st.markdown("## 🎯 Tell us what you are looking for")
+    st.subheader("🎯 Internship Preferences")
 
-    with st.form("internship_preferences_form"):
+    st.write(
+        "Choose your preferences to filter the "
+        "internship opportunities found."
+    )
 
-        domain = st.selectbox(
-            "1. Internship domain",
-            [
-                "Full Stack Development",
-                "Web Development",
-                "Python Development",
-                "Data Science",
-                "Data Analytics",
-                "Artificial Intelligence",
-                "Machine Learning",
-                "Cyber Security",
-                "UI/UX Design",
-                "Other"
-            ]
-        )
+    with st.form("automatic_research_form"):
 
-        other_domain = st.text_input(
-            "Enter your preferred domain",
-            disabled=(domain != "Other")
-        )
+        col1, col2 = st.columns(2)
 
-        skills = st.text_input(
-            "2. Preferred skills",
-            placeholder="Example: Python, HTML, CSS, SQL"
-        )
+        with col1:
 
-        duration = st.selectbox(
-            "3. Preferred duration",
-            [
-                "Any duration",
-                "1 month",
-                "2 months",
-                "3 months",
-                "6 months"
-            ]
-        )
+            domain = st.selectbox(
+                "Preferred Domain",
+                [
+                    "Any domain",
+                    "Python Development",
+                    "Web Development",
+                    "Data Science",
+                    "Data Analysis",
+                    "Artificial Intelligence",
+                    "Machine Learning",
+                    "Cyber Security",
+                    "Other"
+                ]
+            )
 
-        work_mode = st.selectbox(
-            "4. Preferred work mode",
-            [
-                "Any mode",
-                "Remote / Online",
-                "On-site",
-                "Hybrid"
-            ]
-        )
+            duration = st.selectbox(
+                "Preferred Duration",
+                [
+                    "Any duration",
+                    "1 month",
+                    "2 months",
+                    "3 months",
+                    "6 months"
+                ]
+            )
 
-        stipend = st.selectbox(
-            "5. Stipend preference",
-            [
-                "Any stipend",
-                "Paid internship",
-                "Unpaid internship",
-                "Minimum ₹5,000 per month",
-                "Minimum ₹10,000 per month"
-            ]
-        )
+            work_mode = st.selectbox(
+                "Work Mode",
+                [
+                    "Any mode",
+                    "Remote / Online",
+                    "Onsite",
+                    "Hybrid"
+                ]
+            )
 
-        certificate = st.selectbox(
-            "6. Certificate preference",
-            [
-                "Any",
-                "Certificate required",
-                "Certificate preferred"
-            ]
-        )
+            stipend = st.selectbox(
+                "Stipend Preference",
+                [
+                    "Any stipend",
+                    "Paid internship",
+                    "Unpaid internship"
+                ]
+            )
 
-        experience = st.selectbox(
-            "7. Experience level",
-            [
-                "Beginner / Fresher",
-                "Intermediate",
-                "Experienced"
-            ]
-        )
+        with col2:
 
-        no_fee = st.checkbox(
-            "Only show opportunities where no application "
-            "or registration fee is required"
+            skills = st.multiselect(
+                "Your Skills",
+                [
+                    "Python",
+                    "HTML",
+                    "CSS",
+                    "JavaScript",
+                    "SQL",
+                    "Excel",
+                    "Data Analysis",
+                    "Machine Learning",
+                    "Communication",
+                    "Git and GitHub"
+                ]
+            )
+
+            experience = st.selectbox(
+                "Experience Level",
+                [
+                    "Any experience",
+                    "Beginner",
+                    "Intermediate",
+                    "Experienced"
+                ]
+            )
+
+            certificate = st.selectbox(
+                "Certificate Preference",
+                [
+                    "Any",
+                    "Certificate required",
+                    "Certificate not required"
+                ]
+            )
+
+        no_fee_required = st.checkbox(
+            "I only want internships with no application fee"
         )
 
         submitted = st.form_submit_button(
-            "🔎 Find Matching Internships",
-            type="primary",
+            "🔍 Find Matching Internships",
             use_container_width=True
         )
 
     if submitted:
 
-        selected_domain = (
-            other_domain.strip()
-            if domain == "Other"
-            else domain
-        )
+        preferences = {
+            "domain": domain,
+            "skills": skills,
+            "duration": duration,
+            "work_mode": work_mode,
+            "stipend": stipend,
+            "experience": experience,
+            "certificate": certificate,
+            "no_fee_required": no_fee_required
+        }
 
-        if not selected_domain:
-
-            st.warning(
-                "Please enter your preferred internship domain."
-            )
-
-        else:
-
-            preferences = {
-                "domain": selected_domain,
-                "skills": skills.strip(),
-                "duration": duration,
-                "work_mode": work_mode,
-                "stipend": stipend,
-                "certificate": certificate,
-                "experience": experience,
-                "no_fee_required": no_fee
-            }
-
-            st.session_state[
-                "saved_internship_preferences"
-            ] = preferences
+        with st.spinner(
+            "Researching public internship webpages..."
+        ):
 
             try:
 
-                with st.spinner(
-                    "🔎 Researching selected public internship websites..."
-                ):
+                results = run_preference_search(
+                    preferences
+                )
 
-                    internships = run_preference_search(
-                        preferences
-                    )
-
-                display_results(internships)
+                st.session_state[
+                    "internscout_results"
+                ] = results
 
             except Exception as error:
 
                 st.error(
-                    "Something went wrong during internship research."
+                    f"Research failed: {error}"
                 )
 
-                st.caption(f"Error details: {error}")
+                st.session_state[
+                    "internscout_results"
+                ] = []
+
+    if "internscout_results" in st.session_state:
+
+        display_results(
+            st.session_state["internscout_results"]
+        )
 
 
-# -----------------------------
-# USER-PASTED URL RESEARCH
-# -----------------------------
+# -------------------------------
+# MODE 2: USER-SUPPLIED URLS
+# -------------------------------
 
-else:
+elif research_mode == "Paste Internship URLs":
 
-    st.markdown("## 🔗 Research your own internship webpages")
+    st.subheader("🌐 Research Public Internship Pages")
 
     st.write(
-        "Paste public internship webpage URLs below. "
+        "Paste individual public internship listing URLs below. "
         "Enter one URL per line."
     )
 
-    with st.form("custom_urls_form"):
+    with st.form("url_research_form"):
 
-        pasted_urls = st.text_area(
-            "Public internship URLs",
+        url_text = st.text_area(
+            "Public Internship URLs",
             placeholder=(
-                "https://example.com/internship-1\n"
-                "https://example.com/internship-2"
+                "https://example.com/internship/python-intern\n"
+                "https://example.com/internship/data-analyst"
             ),
-            height=150
+            height=160
         )
 
         url_submitted = st.form_submit_button(
-            "🔎 Research These URLs",
-            type="primary",
+            "🔍 Research These URLs",
             use_container_width=True
         )
 
     if url_submitted:
 
-        if not pasted_urls.strip():
+        if not url_text.strip():
 
             st.warning(
-                "Please paste at least one public webpage URL."
+                "Please enter at least one public internship URL."
             )
 
         else:
 
-            try:
+            with st.spinner(
+                "Opening and researching the supplied webpages..."
+            ):
 
-                with st.spinner(
-                    "🔎 Opening and researching your webpages..."
-                ):
+                try:
 
-                    internships = run_agent(pasted_urls)
+                    results = run_agent(
+                        url_text
+                    )
 
-                display_results(internships)
+                    st.session_state[
+                        "internscout_url_results"
+                    ] = results
 
-            except Exception as error:
+                except Exception as error:
 
-                st.error(
-                    "Something went wrong while researching the URLs."
-                )
+                    st.error(
+                        f"Research failed: {error}"
+                    )
 
-                st.caption(f"Error details: {error}")
+                    st.session_state[
+                        "internscout_url_results"
+                    ] = []
+
+    if "internscout_url_results" in st.session_state:
+
+        display_results(
+            st.session_state["internscout_url_results"]
+        )
 
 
-# -----------------------------
+# -------------------------------
 # FOOTER
-# -----------------------------
+# -------------------------------
 
-st.markdown("---")
+st.divider()
 
 st.caption(
-    "InternScout | Browser Agent Hackathon 2026"
+    "InternScout | Browser Agent Hackathon | "
+    "Public webpage research only"
 )
