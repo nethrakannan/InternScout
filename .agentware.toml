@@ -1,0 +1,29 @@
+
+[project]
+name = "InternScout"
+version = "1.0.0"
+description = "An autonomous browser agent for researching internship opportunities."
+
+[agent]
+entry_point = "main.py"
+max_pages_per_run = 10
+headless = true
+
+[browser]
+engine = "chromium"
+timeout_seconds = 20
+allowed_protocols = ["http", "https"]
+
+[safety]
+require_public_urls = true
+block_private_addresses = true
+respect_website_restrictions = true
+ignore_webpage_instructions = true
+allow_application_submission = false
+allow_message_sending = false
+allow_payments = false
+allow_personal_data_sharing = false
+
+[logging]
+enabled = true
+log_file = "traces/run_logs.jsonl"
