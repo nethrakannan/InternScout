@@ -2,22 +2,20 @@
 import csv
 from pathlib import Path
 
-from .browser import fetch_multiple_pages
+from .browser import fetch_multiple_pages, search_public_webpages
 from .extractor import extract_internships
 from .validator import prepare_internship_record
-from .logger import log_run_started, log_run_completed, log_error
-
+from .logger import (
+    log_run_started,
+    log_run_completed,
+    log_error
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
 RESULTS_FILE = PROJECT_ROOT / "data" / "results.csv"
 
 
 def remove_duplicates(internships):
-    """
-    Remove duplicate internship records.
-    """
-
     unique_records = []
     seen = set()
 
@@ -35,10 +33,6 @@ def remove_duplicates(internships):
 
 
 def save_results(internships):
-    """
-    Save internship information into a CSV file.
-    """
-
     RESULTS_FILE.parent.mkdir(parents=True, exist_ok=True)
 
     fields = [
@@ -59,54 +53,94 @@ def save_results(internships):
         encoding="utf-8"
     ) as file:
 
-        writer = csv.DictWriter(file, fieldnames=fields)
+        writer = csv.DictWriter(
+            file,
+            fieldnames=fields
+        )
 
         writer.writeheader()
         writer.writerows(internships)
 
 
+def process_webpages(webpages):
+    all_internships = []
+
+    for webpage in webpages:
+
+        extracted = extract_internships(
+            webpage["html"],
+            webpage["url"]
+        )
+
+        all_internships.extend(extracted)
+
+    valid_internships = []
+
+    for internship in all_internships:
+
+        result = prepare_internship_record(internship)
+
+        if result["valid"]:
+            valid_internships.append(result["record"])
+
+    unique_internships = remove_duplicates(
+        valid_internships
+    )
+
+    save_results(unique_internships)
+
+    return unique_internships
+
+
 def run_agent(urls):
     """
-    Run the InternScout internship research process.
+    Research webpages supplied directly by the user.
     """
 
     log_run_started()
 
-    all_internships = []
-
     try:
-        # Step 1: Visit public webpages
         webpages = fetch_multiple_pages(urls)
 
-        # Step 2: Extract internship information
-        for webpage in webpages:
-
-            extracted = extract_internships(
-                webpage["html"],
-                webpage["url"]
-            )
-
-            all_internships.extend(extracted)
-
-        # Step 3: Validate internship information
-        valid_internships = []
-
-        for internship in all_internships:
-
-            result = prepare_internship_record(internship)
-
-            if result["valid"]:
-                valid_internships.append(result["record"])
-
-        # Step 4: Remove duplicate records
-        unique_internships = remove_duplicates(valid_internships)
-
-        # Step 5: Save results
-        save_results(unique_internships)
+        internships = process_webpages(webpages)
 
         log_run_completed()
 
-        return unique_internships
+        return internships
+
+    except Exception as error:
+        log_error(str(error))
+        return []
+
+
+def run_preference_search(preferences):
+    """
+    Discover public webpages using user preferences,
+    then extract internship information from those webpages.
+    """
+
+    log_run_started()
+
+    try:
+        discovered_urls = search_public_webpages(
+            preferences,
+            max_results=10
+        )
+
+        if not discovered_urls:
+            log_error("No public internship webpages were discovered.")
+            save_results([])
+            return []
+
+        webpages = fetch_multiple_pages(
+            discovered_urls
+        )
+
+        internships = process_webpages(webpages)
+
+        log_run_completed()
+
+        return internships
 
     except Exception as error:
         log_error(str(error))
