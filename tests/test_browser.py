@@ -1,0 +1,41 @@
+
+from unittest.mock import patch
+
+from src.browser import fetch_webpage, fetch_multiple_pages
+
+
+def test_block_unsafe_url():
+    with patch("src.browser.is_safe_public_url", return_value=False):
+        result = fetch_webpage("http://localhost")
+
+    assert result is None
+
+
+def test_fetch_multiple_pages_respects_limit():
+    urls = [
+        f"https://example.com/page{i}"
+        for i in range(15)
+    ]
+
+    with patch(
+        "src.browser.fetch_webpage",
+        return_value="<html>Test page</html>"
+    ) as mock_fetch:
+
+        results = fetch_multiple_pages(urls)
+
+    assert mock_fetch.call_count == 10
+    assert len(results) == 10
+
+
+def test_fetch_multiple_pages_handles_failed_page():
+    urls = ["https://example.com"]
+
+    with patch(
+        "src.browser.fetch_webpage",
+        return_value=None
+    ):
+
+        results = fetch_multiple_pages(urls)
+
+    assert results == []
