@@ -1,176 +1,139 @@
 
 import json
 import re
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
 
+NOT_STATED = "Not stated on source"
+
 UNKNOWN_VALUES = {
-    "",
-    "unknown",
-    "not specified",
-    "n/a",
-    "na",
-    "none",
-    "null"
+    "", "unknown", "not specified", "n/a",
+    "na", "none", "null", "not available"
 }
 
 
 def clean_text(value):
-    """Convert HTML or other values into clean text."""
-
     if value is None or isinstance(value, (dict, list)):
         return ""
 
     text = BeautifulSoup(
-        str(value),
-        "html.parser"
+        str(value), "html.parser"
     ).get_text(" ", strip=True)
 
     return re.sub(r"\s+", " ", text).strip()
 
 
-def normalize_value(value, default="Not specified"):
-    """Return a clean value or a default."""
-
+def normalize_value(value):
     cleaned = clean_text(value)
 
     if cleaned.lower() in UNKNOWN_VALUES:
-        return default
+        return NOT_STATED
 
     return cleaned
 
 
-def get_salary(job):
-    """Extract salary information from JobPosting data."""
+def is_individual_listing_url(source_url):
+    """Reject obvious category and directory URLs."""
 
-    salary = job.get("baseSalary")
+    try:
+        path = urlparse(source_url).path.lower().strip("/")
+    except Exception:
+        return False
 
-    if not salary:
-        return "Not specified"
+    if not path:
+        return False
 
-    if isinstance(salary, (int, float, str)):
-        return normalize_value(salary)
+    last_part = path.split("/")[-1]
 
-    if not isinstance(salary, dict):
-        return "Not specified"
+    generic_pages = {
+        "internship",
+        "internships",
+        "jobs",
+        "job",
+        "careers",
+        "career",
+        "opportunities",
+        "internship-opportunities",
+        "latest-internships"
+    }
 
-    currency = salary.get("currency", "")
-    value = salary.get("value", "")
+    if last_part in generic_pages:
+        return False
 
-    if isinstance(value, dict):
-        minimum = value.get("minValue")
-        maximum = value.get("maxValue")
-        amount = value.get("value")
-        unit = value.get("unitText", "")
+    category_patterns = [
+        r"^internship-in-[a-z-]+$",
+        r"^internships-in-[a-z-]+$",
+        r"^jobs-in-[a-z-]+$",
+        r"^internships-for-[a-z-]+$"
+    ]
 
-        if minimum is not None and maximum is not None:
-            amount = f"{minimum} - {maximum}"
+    if any(
+        re.match(pattern, last_part)
+        for pattern in category_patterns
+    ):
+        return False
 
-        elif amount is not None:
-            amount = str(amount)
-
-        else:
-            amount = ""
-
-        if amount:
-            return normalize_value(
-                f"{currency} {amount} {unit}"
-            )
-
-    elif value:
-        return normalize_value(
-            f"{currency} {value}"
-        )
-
-    return "Not specified"
-
-
-def get_location(job):
-    """Extract job location from structured data."""
-
-    if job.get("jobLocationType") == "TELECOMMUTE":
-        return "Remote"
-
-    locations = job.get("jobLocation", [])
-
-    if isinstance(locations, dict):
-        locations = [locations]
-
-    if not isinstance(locations, list):
-        return "Not specified"
-
-    found_locations = []
-
-    for location in locations:
-
-        if not isinstance(location, dict):
-            continue
-
-        address = location.get("address", {})
-
-        if isinstance(address, str):
-            found_locations.append(clean_text(address))
-            continue
-
-        if not isinstance(address, dict):
-            continue
-
-        parts = [
-            address.get("addressLocality"),
-            address.get("addressRegion"),
-            address.get("addressCountry")
-        ]
-
-        location_text = ", ".join(
-            clean_text(part)
-            for part in parts
-            if part
-        )
-
-        if location_text:
-            found_locations.append(location_text)
-
-    if found_locations:
-        return "; ".join(
-            dict.fromkeys(found_locations)
-        )
-
-    return "Not specified"
+    return True
 
 
-def get_company(job):
-    """Extract the hiring organization."""
+def make_evidence(value, source, excerpt=None):
+    """Keep the origin and supporting text for an extracted value."""
 
-    organization = job.get("hiringOrganization", {})
+    if value == NOT_STATED or not value:
+        return {
+            "source": "Not available",
+            "excerpt": ""
+        }
 
-    if isinstance(organization, dict):
-        return normalize_value(
-            organization.get("name"),
-            default=""
-        )
+    return {
+        "source": source,
+        "excerpt": clean_text(excerpt or value)[:500]
+    }
 
-    if isinstance(organization, str):
-        return normalize_value(
-            organization,
-            default=""
-        )
 
-    return ""
+def make_record(
+    title,
+    company,
+    location,
+    stipend,
+    duration,
+    eligibility,
+    fee_status,
+    source_url,
+    evidence,
+    deadline=NOT_STATED
+):
+    values = {
+        "title": normalize_value(title),
+        "company": normalize_value(company),
+        "location": normalize_value(location),
+        "stipend": normalize_value(stipend),
+        "duration": normalize_value(duration),
+        "eligibility": normalize_value(eligibility),
+        "deadline": normalize_value(deadline)
+    }
+
+    return {
+        **values,
+        "fee_status": fee_status,
+        "source_url": source_url,
+        "evidence": evidence,
+        "verification_status": "Needs review"
+    }
 
 
 def find_job_postings(data):
-    """Find JobPosting objects inside nested JSON-LD."""
+    """Find JobPosting objects in nested JSON-LD."""
 
     found = []
 
     if isinstance(data, list):
-
         for item in data:
             found.extend(find_job_postings(item))
 
     elif isinstance(data, dict):
-
         job_type = data.get("@type", [])
 
         if isinstance(job_type, str):
@@ -185,21 +148,110 @@ def find_job_postings(data):
             found.append(data)
 
         for key, value in data.items():
-
-            if key not in ["@type"]:
-                found.extend(
-                    find_job_postings(value)
-                )
+            if key not in ("@type",):
+                found.extend(find_job_postings(value))
 
     return found
 
 
+def get_company(job):
+    organization = job.get("hiringOrganization", {})
+
+    if isinstance(organization, dict):
+        return normalize_value(organization.get("name"))
+
+    if isinstance(organization, str):
+        return normalize_value(organization)
+
+    return NOT_STATED
+
+
+def get_location(job):
+    if str(job.get("jobLocationType", "")).upper() == "TELECOMMUTE":
+        return "Remote"
+
+    locations = job.get("jobLocation", [])
+
+    if isinstance(locations, dict):
+        locations = [locations]
+
+    if not isinstance(locations, list):
+        return NOT_STATED
+
+    found = []
+
+    for item in locations:
+        if not isinstance(item, dict):
+            continue
+
+        address = item.get("address", {})
+
+        if isinstance(address, str):
+            if clean_text(address):
+                found.append(clean_text(address))
+            continue
+
+        if not isinstance(address, dict):
+            continue
+
+        parts = [
+            address.get("addressLocality"),
+            address.get("addressRegion"),
+            address.get("addressCountry")
+        ]
+
+        value = ", ".join(
+            clean_text(part)
+            for part in parts
+            if clean_text(part)
+        )
+
+        if value:
+            found.append(value)
+
+    return "; ".join(dict.fromkeys(found)) if found else NOT_STATED
+
+
+def get_salary(job):
+    salary = job.get("baseSalary")
+
+    if not salary:
+        return NOT_STATED
+
+    if isinstance(salary, (str, int, float)):
+        return clean_text(salary)
+
+    if not isinstance(salary, dict):
+        return NOT_STATED
+
+    currency = clean_text(salary.get("currency", ""))
+    value = salary.get("value", "")
+
+    if isinstance(value, dict):
+        minimum = value.get("minValue")
+        maximum = value.get("maxValue")
+        amount = value.get("value")
+        unit = clean_text(value.get("unitText", ""))
+
+        if minimum is not None and maximum is not None:
+            amount = f"{minimum} - {maximum}"
+
+        if amount is not None:
+            result = f"{currency} {amount} {unit}".strip()
+            return clean_text(result)
+
+    elif value:
+        return clean_text(f"{currency} {value}")
+
+    return NOT_STATED
+
+
 def extract_fee_status(text):
-    """Identify explicit application-fee information."""
+    """Only report a fee-free claim when the page explicitly says so."""
 
     text = clean_text(text).lower()
 
-    no_fee_phrases = [
+    free_phrases = [
         "no application fee",
         "no registration fee",
         "application is free",
@@ -208,11 +260,8 @@ def extract_fee_status(text):
         "there is no fee"
     ]
 
-    if any(
-        phrase in text
-        for phrase in no_fee_phrases
-    ):
-        return "no fee mentioned"
+    if any(phrase in text for phrase in free_phrases):
+        return "No application fee (explicitly stated)"
 
     fee_patterns = [
         r"application fee",
@@ -221,108 +270,122 @@ def extract_fee_status(text):
         r"application charges"
     ]
 
-    if any(
-        re.search(pattern, text)
-        for pattern in fee_patterns
-    ):
-        return "fee mentioned"
+    if any(re.search(pattern, text) for pattern in fee_patterns):
+        return "Fee mentioned - review required"
 
-    return "fee unclear"
-
-
-def make_record(
-    title,
-    company,
-    location,
-    stipend,
-    duration,
-    eligibility,
-    fee_status,
-    source_url
-):
-    """Create a consistent internship record."""
-
-    return {
-        "title": normalize_value(title),
-        "company": normalize_value(company),
-        "location": normalize_value(location),
-        "stipend": normalize_value(stipend),
-        "duration": normalize_value(duration),
-        "eligibility": normalize_value(eligibility),
-        "fee_status": fee_status or "fee unclear",
-        "source_url": source_url,
-        "verification_status": "Needs review"
-    }
+    return "Not stated on source"
 
 
 def extract_jsonld_internships(soup, source_url):
-    """Extract internship records from JSON-LD."""
+    """Extract structured job data and retain field-level evidence."""
 
     records = []
 
-    scripts = soup.find_all(
-        "script",
-        type="application/ld+json"
-    )
+    for script in soup.find_all(
+        "script", type="application/ld+json"
+    ):
+        content = script.string or script.get_text()
 
-    for script in scripts:
-
-        script_content = (
-            script.string or script.get_text()
-        )
-
-        if not script_content.strip():
+        if not content.strip():
             continue
 
         try:
-            data = json.loads(script_content)
-
+            data = json.loads(content)
         except (json.JSONDecodeError, TypeError):
             continue
 
         for job in find_job_postings(data):
+            title = normalize_value(job.get("title"))
 
-            title = clean_text(job.get("title"))
-            company = get_company(job)
-
-            if not title:
+            if title == NOT_STATED:
                 continue
 
-            description = clean_text(
-                job.get("description")
-            )
+            company = get_company(job)
+            location = get_location(job)
+            stipend = get_salary(job)
 
             qualifications = clean_text(
                 job.get("qualifications")
             )
 
-            eligibility = qualifications or (
-                description[:500]
-                if description
-                else "Not specified"
+            education = clean_text(
+                job.get("educationRequirements")
             )
 
-            record = make_record(
-                title=title,
-                company=company,
-                location=get_location(job),
-                stipend=get_salary(job),
-                duration="Not specified",
-                eligibility=eligibility,
-                fee_status=extract_fee_status(description),
-                source_url=source_url
+            experience = clean_text(
+                job.get("experienceRequirements")
             )
 
-            records.append(record)
+            eligibility_parts = [
+                part for part in [
+                    qualifications, education, experience
+                ] if part
+            ]
+
+            eligibility = " | ".join(eligibility_parts)
+            duration = clean_text(job.get("workHours"))
+            deadline = clean_text(job.get("validThrough"))
+
+            description = clean_text(job.get("description"))
+
+            evidence = {
+                "title": make_evidence(
+                    title, "JSON-LD JobPosting", job.get("title")
+                ),
+                "company": make_evidence(
+                    company, "JSON-LD JobPosting",
+                    job.get("hiringOrganization")
+                ),
+                "location": make_evidence(
+                    location, "JSON-LD JobPosting",
+                    job.get("jobLocation")
+                    or job.get("jobLocationType")
+                ),
+                "stipend": make_evidence(
+                    stipend, "JSON-LD JobPosting",
+                    job.get("baseSalary")
+                ),
+                "duration": make_evidence(
+                    duration, "JSON-LD JobPosting",
+                    job.get("workHours")
+                ),
+                "eligibility": make_evidence(
+                    eligibility, "JSON-LD JobPosting",
+                    eligibility_parts
+                ),
+                "deadline": make_evidence(
+                    deadline, "JSON-LD JobPosting",
+                    job.get("validThrough")
+                ),
+                "fee_status": make_evidence(
+                    extract_fee_status(description),
+                    "Job description",
+                    description
+                )
+            }
+
+            records.append(
+                make_record(
+                    title=title,
+                    company=company,
+                    location=location,
+                    stipend=stipend,
+                    duration=duration,
+                    eligibility=eligibility,
+                    fee_status=extract_fee_status(description),
+                    source_url=source_url,
+                    evidence=evidence,
+                    deadline=deadline
+                )
+            )
 
     return records
 
 
 def get_labeled_value(text, labels):
-    """Find values following labels such as Company: ABC."""
+    """Extract only text explicitly following a known field label."""
 
     for label in labels:
-
         pattern = (
             rf"(?:^|\|\s*){re.escape(label)}\s*[:\-]\s*"
             rf"([^|]+)"
@@ -335,22 +398,7 @@ def get_labeled_value(text, labels):
         )
 
         if match:
-            return match.group(1).strip()
-
-    return ""
-
-
-def find_text_by_selectors(soup, selectors):
-    """Find text using common webpage selectors."""
-
-    for selector in selectors:
-
-        element = soup.select_one(selector)
-
-        if element:
-            value = clean_text(
-                element.get_text(" ", strip=True)
-            )
+            value = match.group(1).strip()
 
             if value:
                 return value
@@ -358,219 +406,31 @@ def find_text_by_selectors(soup, selectors):
     return ""
 
 
-def extract_visible_record(card, source_url):
-    """Extract information from a visible internship card."""
+def find_text_by_selectors(soup, selectors):
+    for selector in selectors:
+        element = soup.select_one(selector)
 
-    title_element = card.find(
-        ["h1", "h2", "h3", "h4"]
-    )
+        if element:
+            value = clean_text(element.get_text(" ", strip=True))
 
-    if not title_element:
-        return None
+            if value:
+                return value
 
-    title = clean_text(
-        title_element.get_text(" ", strip=True)
-    )
-
-    if not title:
-        return None
-
-    if not re.search(
-        r"\b(intern|internship|trainee)\b",
-        title,
-        flags=re.IGNORECASE
-    ):
-        return None
-
-    generic_titles = {
-        "internships",
-        "internship",
-        "latest internships",
-        "internship opportunities",
-        "available internships"
-    }
-
-    if title.lower() in generic_titles:
-        return None
-
-    card_text = card.get_text(" | ", strip=True)
-
-    if len(card_text) > 2500:
-        return None
-
-    company = get_labeled_value(
-        card_text,
-        ["company", "organization", "employer"]
-    )
-
-    if not company:
-        company = find_text_by_selectors(
-            card,
-            [
-                "[itemprop='hiringOrganization']",
-                "[itemprop='name']",
-                ".company-name",
-                ".company_name",
-                ".company"
-            ]
-        )
-
-    location = get_labeled_value(
-        card_text,
-        ["location", "work location", "work mode"]
-    )
-
-    stipend = get_labeled_value(
-        card_text,
-        ["stipend", "salary", "pay"]
-    )
-
-    duration = get_labeled_value(
-        card_text,
-        ["duration", "period"]
-    )
-
-    eligibility = get_labeled_value(
-        card_text,
-        [
-            "eligibility",
-            "qualification",
-            "requirements"
-        ]
-    )
-
-    if not stipend:
-
-        amount = re.search(
-            r"(?:₹|INR\s*)\s?[\d,]+"
-            r"(?:\s*[-–to]+\s*₹?\s?[\d,]+)?",
-            card_text,
-            flags=re.IGNORECASE
-        )
-
-        if amount:
-            stipend = amount.group(0).strip()
-
-        elif re.search(
-            r"\bunpaid\b|\bno stipend\b",
-            card_text,
-            flags=re.IGNORECASE
-        ):
-            stipend = "Unpaid"
-
-    if not duration:
-
-        duration_match = re.search(
-            r"\b\d+\s*(?:weeks?|months?|years?)\b",
-            card_text,
-            flags=re.IGNORECASE
-        )
-
-        if duration_match:
-            duration = duration_match.group(0)
-
-    if not location:
-
-        if re.search(
-            r"\b(remote|online|work from home)\b",
-            card_text,
-            flags=re.IGNORECASE
-        ):
-            location = "Remote / Online"
-
-        elif re.search(
-            r"\b(on.?site|office)\b",
-            card_text,
-            flags=re.IGNORECASE
-        ):
-            location = "Onsite"
-
-        elif re.search(
-            r"\bhybrid\b",
-            card_text,
-            flags=re.IGNORECASE
-        ):
-            location = "Hybrid"
-
-    return make_record(
-        title=title,
-        company=company,
-        location=location,
-        stipend=stipend,
-        duration=duration,
-        eligibility=eligibility,
-        fee_status=extract_fee_status(card_text),
-        source_url=source_url
-    )
-
-
-def extract_visible_internships(soup, source_url):
-    """Extract internship cards using visible webpage content."""
-
-    records = []
-    seen_titles = set()
-
-    for heading in soup.find_all(
-        ["h1", "h2", "h3", "h4"]
-    ):
-
-        candidate = None
-
-        for parent in heading.parents:
-
-            if parent.name in ["body", "html"]:
-                break
-
-            text = parent.get_text(
-                " ",
-                strip=True
-            )
-
-            if (
-                50 <= len(text) <= 2500
-                and re.search(
-                    r"\b(intern|internship|trainee)\b",
-                    text,
-                    flags=re.IGNORECASE
-                )
-            ):
-                candidate = parent
-                break
-
-        if candidate is None:
-            continue
-
-        record = extract_visible_record(
-            candidate,
-            source_url
-        )
-
-        if not record:
-            continue
-
-        key = (
-            record["title"].lower(),
-            record["company"].lower()
-        )
-
-        if key not in seen_titles:
-            seen_titles.add(key)
-            records.append(record)
-
-    return records
+    return ""
 
 
 def extract_detail_page(soup, source_url):
-    """Extract a possible internship from an individual detail page."""
+    """Extract only from a likely individual internship detail page."""
+
+    if not is_individual_listing_url(source_url):
+        return []
 
     heading = soup.find("h1")
 
     if not heading:
         return []
 
-    title = clean_text(
-        heading.get_text(" ", strip=True)
-    )
+    title = clean_text(heading.get_text(" ", strip=True))
 
     if not re.search(
         r"\b(intern|internship|trainee)\b",
@@ -617,46 +477,42 @@ def extract_detail_page(soup, source_url):
         ["eligibility", "qualification", "requirements"]
     )
 
-    if not location and re.search(
-        r"\b(remote|online|work from home)\b",
+    deadline = get_labeled_value(
         page_text,
-        flags=re.IGNORECASE
-    ):
-        location = "Remote / Online"
+        ["application deadline", "last date", "deadline"]
+    )
 
-    if not stipend:
+    # Do not guess a stipend from unrelated currency amounts.
+    # Do not guess eligibility from the general job description.
 
-        amount = re.search(
-            r"(?:₹|INR\s*)\s?[\d,]+"
-            r"(?:\s*[-–to]+\s*₹?\s?[\d,]+)?",
-            page_text,
-            flags=re.IGNORECASE
+    fee_status = extract_fee_status(page_text)
+
+    evidence = {
+        "title": make_evidence(
+            title, "Individual listing page heading", title
+        ),
+        "company": make_evidence(
+            company, "Individual listing page", company
+        ),
+        "location": make_evidence(
+            location, "Explicit field label on listing", location
+        ),
+        "stipend": make_evidence(
+            stipend, "Explicit field label on listing", stipend
+        ),
+        "duration": make_evidence(
+            duration, "Explicit field label on listing", duration
+        ),
+        "eligibility": make_evidence(
+            eligibility, "Explicit field label on listing", eligibility
+        ),
+        "deadline": make_evidence(
+            deadline, "Explicit field label on listing", deadline
+        ),
+        "fee_status": make_evidence(
+            fee_status, "Individual listing page", page_text
         )
-
-        if amount:
-            stipend = amount.group(0).strip()
-
-    if not duration:
-
-        duration_match = re.search(
-            r"\b\d+\s*(?:weeks?|months?|years?)\b",
-            page_text,
-            flags=re.IGNORECASE
-        )
-
-        if duration_match:
-            duration = duration_match.group(0)
-
-    if not eligibility:
-
-        description = soup.find(
-            ["main", "article"]
-        )
-
-        if description:
-            eligibility = clean_text(
-                description.get_text(" ", strip=True)
-            )[:500]
+    }
 
     return [
         make_record(
@@ -666,8 +522,10 @@ def extract_detail_page(soup, source_url):
             stipend=stipend,
             duration=duration,
             eligibility=eligibility,
-            fee_status=extract_fee_status(page_text),
-            source_url=source_url
+            fee_status=fee_status,
+            source_url=source_url,
+            evidence=evidence,
+            deadline=deadline
         )
     ]
 
@@ -678,31 +536,16 @@ def extract_internships(html, source_url):
     if not isinstance(html, str) or not html.strip():
         return []
 
-    soup = BeautifulSoup(
-        html,
-        "html.parser"
-    )
+    if not is_individual_listing_url(source_url):
+        return []
 
-    # First preference: structured JobPosting data.
-    structured_records = extract_jsonld_internships(
-        soup,
-        source_url
-    )
+    soup = BeautifulSoup(html, "html.parser")
 
-    if structured_records:
-        return structured_records
+    # First: use structured JobPosting data.
+    records = extract_jsonld_internships(soup, source_url)
 
-    # Second preference: individual internship detail page.
-    detail_records = extract_detail_page(
-        soup,
-        source_url
-    )
+    if records:
+        return records
 
-    if detail_records:
-        return detail_records
-
-    # Third preference: visible internship cards.
-    return extract_visible_internships(
-        soup,
-        source_url
-    )
+    # Second: inspect a likely individual detail page.
+    return extract_detail_page(soup, source_url)
