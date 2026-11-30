@@ -249,15 +249,15 @@ def search_public_webpages(preferences=None, max_results=10):
     domain = domain.strip()
 
     if domain:
-    search_queries = [
-        f"{domain} internship opportunities India",
-        f"{domain} internships for students India"
-    ]
+        search_queries = [
+            f"{domain} internship opportunities India",
+            f"{domain} internships for students India"
+        ]
     else:
-    search_queries = [
-        "student internship opportunities India",
-        "paid internships for students India"
-    ]
+        search_queries = [
+            "student internship opportunities India",
+            "paid internships for students India"
+        ]
 
     try:
         max_results = int(max_results)
