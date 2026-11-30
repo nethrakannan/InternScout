@@ -1,7 +1,7 @@
 
 import json
 import re
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 from bs4 import BeautifulSoup
 
@@ -48,12 +48,8 @@ def is_individual_listing_url(source_url):
     last_part = path.split("/")[-1]
 
     generic_pages = {
-        "internships",
-        "jobs",
-        "job",
-        "careers",
-        "career",
-        "opportunities",
+        "internships", "jobs", "job", "careers",
+        "career", "opportunities",
         "internship-opportunities",
         "latest-internships"
     }
@@ -68,18 +64,13 @@ def is_individual_listing_url(source_url):
         r"^internships-for-[a-z-]+$"
     ]
 
-    if any(
-        re.match(pattern, last_part)
-        for pattern in category_patterns
-    ):
+    if any(re.match(pattern, last_part) for pattern in category_patterns):
         return False
 
     return True
 
 
 def make_evidence(value, source, excerpt=None):
-    """Keep the origin and supporting text for an extracted value."""
-
     if value == NOT_STATED or not value:
         return {
             "source": "Not available",
@@ -116,7 +107,7 @@ def make_record(
 
     return {
         **values,
-        "fee_status": fee_status,
+        "fee_status": normalize_value(fee_status),
         "source_url": source_url,
         "evidence": evidence,
         "verification_status": "Needs review"
@@ -147,7 +138,7 @@ def find_job_postings(data):
             found.append(data)
 
         for key, value in data.items():
-            if key not in ("@type",):
+            if key != "@type":
                 found.extend(find_job_postings(value))
 
     return found
@@ -236,8 +227,9 @@ def get_salary(job):
             amount = f"{minimum} - {maximum}"
 
         if amount is not None:
-            result = f"{currency} {amount} {unit}".strip()
-            return clean_text(result)
+            return clean_text(
+                f"{currency} {amount} {unit}"
+            )
 
     elif value:
         return clean_text(f"{currency} {value}")
@@ -246,7 +238,7 @@ def get_salary(job):
 
 
 def extract_fee_status(text):
-    """Only report a fee-free claim when the page explicitly says so."""
+    """Only report fee claims explicitly supported by the text."""
 
     text = clean_text(text).lower()
 
@@ -276,8 +268,6 @@ def extract_fee_status(text):
 
 
 def extract_jsonld_internships(soup, source_url):
-    """Extract structured job data and retain field-level evidence."""
-
     records = []
 
     for script in soup.find_all(
@@ -306,11 +296,9 @@ def extract_jsonld_internships(soup, source_url):
             qualifications = clean_text(
                 job.get("qualifications")
             )
-
             education = clean_text(
                 job.get("educationRequirements")
             )
-
             experience = clean_text(
                 job.get("experienceRequirements")
             )
@@ -322,15 +310,9 @@ def extract_jsonld_internships(soup, source_url):
             ]
 
             eligibility = " | ".join(eligibility_parts)
-
-            # workHours is not the internship duration.
-            # Do not report it as duration.
             duration = NOT_STATED
-
             deadline = clean_text(job.get("validThrough"))
-
             description = clean_text(job.get("description"))
-
             fee_status = extract_fee_status(description)
 
             evidence = {
@@ -362,24 +344,15 @@ def extract_jsonld_internships(soup, source_url):
                     job.get("validThrough")
                 ),
                 "fee_status": make_evidence(
-                    fee_status,
-                    "Job description",
-                    description
+                    fee_status, "Job description", description
                 )
             }
 
             records.append(
                 make_record(
-                    title=title,
-                    company=company,
-                    location=location,
-                    stipend=stipend,
-                    duration=duration,
-                    eligibility=eligibility,
-                    fee_status=fee_status,
-                    source_url=source_url,
-                    evidence=evidence,
-                    deadline=deadline
+                    title, company, location, stipend,
+                    duration, eligibility, fee_status,
+                    source_url, evidence, deadline
                 )
             )
 
@@ -387,8 +360,6 @@ def extract_jsonld_internships(soup, source_url):
 
 
 def get_labeled_value(text, labels):
-    """Extract only text explicitly following a known field label."""
-
     for label in labels:
         pattern = (
             rf"(?:^|\|\s*){re.escape(label)}\s*[:\-]\s*"
@@ -396,9 +367,7 @@ def get_labeled_value(text, labels):
         )
 
         match = re.search(
-            pattern,
-            text,
-            flags=re.IGNORECASE
+            pattern, text, flags=re.IGNORECASE
         )
 
         if match:
@@ -423,8 +392,142 @@ def find_text_by_selectors(soup, selectors):
     return ""
 
 
+def extract_internshala_cards(soup, source_url):
+    """Extract multiple internship cards from an Internshala search page."""
+
+    records = []
+    seen = set()
+
+    cards = soup.select(".individual_internship")
+
+    for card in cards:
+        title_element = card.select_one(".job-title-href")
+
+        if not title_element:
+            continue
+
+        title = clean_text(title_element.get_text(" ", strip=True))
+
+        relative_url = title_element.get("href", "").strip()
+
+        if not title or not relative_url:
+            continue
+
+        detail_url = urljoin(source_url, relative_url)
+
+        if urlparse(detail_url).scheme not in ("http", "https"):
+            continue
+
+        if detail_url in seen:
+            continue
+
+        seen.add(detail_url)
+
+        company = find_text_by_selectors(
+            card,
+            [".company-name"]
+        )
+
+        location = find_text_by_selectors(
+            card,
+            [".locations"]
+        )
+
+        stipend = find_text_by_selectors(
+            card,
+            [".stipend"]
+        )
+
+        detail_row = card.select_one(".detail-row-1")
+
+        duration = NOT_STATED
+
+        if detail_row:
+            duration_items = detail_row.select(".row-1-item")
+
+            for item in duration_items:
+                if item.select_one(".ic-16-calendar"):
+                    duration = clean_text(
+                        item.get_text(" ", strip=True)
+                    )
+                    break
+
+        skills = [
+            clean_text(item.get_text(" ", strip=True))
+            for item in card.select(".job_skill")
+        ]
+
+        categories = [
+            clean_text(item.get_text(" ", strip=True))
+            for item in card.select(".category_name")
+        ]
+
+        eligibility_parts = list(dict.fromkeys(
+            value for value in skills + categories if value
+        ))
+
+        eligibility = " | ".join(eligibility_parts)
+
+        description = find_text_by_selectors(
+            card,
+            [".about_job .text"]
+        )
+
+        # The category page does not establish the application fee
+        # for each individual internship.
+        fee_status = NOT_STATED
+
+        evidence = {
+            "title": make_evidence(
+                title, "Internshala internship card", title
+            ),
+            "company": make_evidence(
+                company, "Internshala internship card", company
+            ),
+            "location": make_evidence(
+                location, "Internshala internship card", location
+            ),
+            "stipend": make_evidence(
+                stipend, "Internshala internship card", stipend
+            ),
+            "duration": make_evidence(
+                duration, "Internshala internship card", duration
+            ),
+            "eligibility": make_evidence(
+                eligibility, "Internshala skills and categories",
+                eligibility
+            ),
+            "deadline": make_evidence(
+                NOT_STATED, "Not available"
+            ),
+            "fee_status": make_evidence(
+                fee_status, "Not available"
+            ),
+            "description": make_evidence(
+                description, "Internshala internship card",
+                description
+            )
+        }
+
+        records.append(
+            make_record(
+                title=title,
+                company=company,
+                location=location,
+                stipend=stipend,
+                duration=duration,
+                eligibility=eligibility,
+                fee_status=fee_status,
+                source_url=detail_url,
+                evidence=evidence
+            )
+        )
+
+    return records
+
+
 def extract_detail_page(soup, source_url):
-    """Extract only from a likely individual internship detail page."""
+    """Extract from an individual internship detail page."""
 
     if not is_individual_listing_url(source_url):
         return []
@@ -486,14 +589,9 @@ def extract_detail_page(soup, source_url):
         ["application deadline", "last date", "deadline"]
     )
 
-    # A heading alone is not enough to establish an internship listing.
     additional_details = [
-        company,
-        location,
-        stipend,
-        duration,
-        eligibility,
-        deadline
+        company, location, stipend,
+        duration, eligibility, deadline
     ]
 
     if not any(
@@ -534,16 +632,9 @@ def extract_detail_page(soup, source_url):
 
     return [
         make_record(
-            title=title,
-            company=company,
-            location=location,
-            stipend=stipend,
-            duration=duration,
-            eligibility=eligibility,
-            fee_status=fee_status,
-            source_url=source_url,
-            evidence=evidence,
-            deadline=deadline
+            title, company, location, stipend,
+            duration, eligibility, fee_status,
+            source_url, evidence, deadline
         )
     ]
 
@@ -554,16 +645,23 @@ def extract_internships(html, source_url):
     if not isinstance(html, str) or not html.strip():
         return []
 
-    if not is_individual_listing_url(source_url):
-        return []
-
     soup = BeautifulSoup(html, "html.parser")
 
-    # First: use structured JobPosting data.
-    records = extract_jsonld_internships(soup, source_url)
+    # First: extract multiple cards from category/search pages.
+    card_records = extract_internshala_cards(
+        soup, source_url
+    )
 
-    if records:
-        return records
+    if card_records:
+        return card_records
 
-    # Second: inspect a likely individual detail page.
+    # Second: extract structured JobPosting data.
+    jsonld_records = extract_jsonld_internships(
+        soup, source_url
+    )
+
+    if jsonld_records:
+        return jsonld_records
+
+    # Third: extract an individual detail page.
     return extract_detail_page(soup, source_url)
