@@ -3,8 +3,8 @@ from urllib.parse import urlsplit
 from ipaddress import ip_address
 
 
-# Maximum number of webpages the agent can visit in one run
-MAX_PAGES_PER_RUN = 10
+# Maximum number of public webpages visited in one search
+MAX_PAGES_PER_RUN = 30
 
 
 # Actions that our agent must never perform automatically
@@ -74,5 +74,5 @@ def get_safety_rules():
         "Never make payments or purchases.",
         "Never share passwords, API keys, or personal information.",
         "Never bypass login pages or CAPTCHAs.",
-        "Stop browsing when the page limit is reached."
+        "Visit a maximum of 30 webpages in one search."
     ]
