@@ -446,11 +446,11 @@ def fetch_multiple_pages(urls):
         if not html:
             continue
 
-        if is_individual_listing_url(url):
-            results.append({
-                "url": url,
-                "html": html
-            })
+       results.append({
+           "url": url,
+           "html": html
+       })
+        
 
         remaining = MAX_PAGES_PER_RUN - len(visited)
 
