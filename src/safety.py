@@ -4,7 +4,7 @@ from ipaddress import ip_address
 
 
 # Maximum number of public webpages visited in one search
-MAX_PAGES_PER_RUN = 30
+MAX_PAGES_PER_RUN = 6
 
 
 # Actions that our agent must never perform automatically
