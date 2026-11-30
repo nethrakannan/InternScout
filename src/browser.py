@@ -49,12 +49,11 @@ GENERIC_PAGE_NAMES = {
 
 def get_selected_source_urls(preferences=None):
     """Return configured public internship sources."""
-
     return list(PUBLIC_INTERNSHIP_SOURCES.values())
 
 
 def validate_user_urls(url_text):
-    """Validate URLs pasted by the user."""
+    """Validate URLs supplied by the user."""
 
     if not isinstance(url_text, str):
         return []
@@ -90,58 +89,56 @@ def fetch_webpage(url):
         log_error("Blocked an unsafe URL.")
         return None
 
-    try:
+    browser = None
 
+    try:
         with sync_playwright() as playwright:
 
             browser = playwright.chromium.launch(
-                headless=True,
-                channel="chromium"
+                headless=True
             )
 
-            try:
+            page = browser.new_page()
 
-                page = browser.new_page()
-                page.set_default_timeout(15000)
+            page.set_default_timeout(10000)
 
-                response = page.goto(
-                    url,
-                    wait_until="domcontentloaded",
-                    timeout=25000
-                )
+            response = page.goto(
+                url,
+                wait_until="domcontentloaded",
+                timeout=15000
+            )
 
-                if response is None or response.status >= 400:
-                    log_error("Webpage returned no usable response.")
-                    return None
+            if response is None or response.status >= 400:
+                log_error("Webpage returned no usable response.")
+                return None
 
-                if not is_safe_public_url(page.url):
-                    log_error("Blocked an unsafe redirected webpage.")
-                    return None
+            if not is_safe_public_url(page.url):
+                log_error("Blocked an unsafe redirected webpage.")
+                return None
 
-                page_text = page.locator("body").inner_text().lower()
+            page_text = page.locator(
+                "body"
+            ).inner_text(timeout=5000).lower()
 
-                blocked_phrases = [
-                    "verify you are human",
-                    "complete the captcha",
-                    "sign in to continue",
-                    "log in to continue"
-                ]
+            blocked_phrases = [
+                "verify you are human",
+                "complete the captcha",
+                "sign in to continue",
+                "log in to continue"
+            ]
 
-                if any(
-                    phrase in page_text
-                    for phrase in blocked_phrases
-                ):
-                    log_error("Login or verification page encountered.")
-                    return None
+            if any(
+                phrase in page_text
+                for phrase in blocked_phrases
+            ):
+                log_error("Login or verification page encountered.")
+                return None
 
-                html = page.content()
+            html = page.content()
 
-                log_page_visit(page.url)
+            log_page_visit(page.url)
 
-                return html
-
-            finally:
-                browser.close()
+            return html
 
     except PlaywrightTimeoutError:
         log_error("The webpage took too long to load.")
@@ -150,6 +147,13 @@ def fetch_webpage(url):
     except Exception as error:
         log_error(f"Browser error: {error}")
         return None
+
+    finally:
+        if browser:
+            try:
+                browser.close()
+            except Exception:
+                pass
 
 
 def extract_search_result_urls(html):
@@ -172,7 +176,10 @@ def extract_search_result_urls(html):
 
         parsed = urlsplit(href)
 
-        if parsed.hostname and "duckduckgo.com" in parsed.hostname:
+        if (
+            parsed.hostname
+            and parsed.hostname.endswith("duckduckgo.com")
+        ):
 
             query_values = parse_qs(parsed.query)
             destination = query_values.get("uddg", [])
@@ -206,7 +213,8 @@ def extract_search_result_urls(html):
         hostname = parsed.hostname.lower()
 
         if any(
-            hostname == blocked or hostname.endswith("." + blocked)
+            hostname == blocked
+            or hostname.endswith("." + blocked)
             for blocked in blocked_hosts
         ):
             continue
@@ -223,9 +231,6 @@ def extract_search_result_urls(html):
 def search_public_webpages(preferences=None, max_results=10):
     """
     Search public web results for internships in the requested domain.
-
-    Search results and configured portals are discovery sources.
-    Individual internship pages are collected separately.
     """
 
     preferences = preferences or {}
@@ -295,7 +300,7 @@ def search_public_webpages(preferences=None, max_results=10):
 
 
 def is_individual_listing_url(url, link_text=""):
-    """Identify likely individual internship pages, not directory pages."""
+    """Identify likely individual internship pages."""
 
     parsed = urlsplit(url)
     path = parsed.path.lower().strip("/")
@@ -313,7 +318,6 @@ def is_individual_listing_url(url, link_text=""):
 
     last_segment = segments[-1]
 
-    # Reject common category and directory pages.
     if last_segment in GENERIC_PAGE_NAMES:
         return False
 
@@ -325,7 +329,9 @@ def is_individual_listing_url(url, link_text=""):
     )):
         return False
 
-    searchable = (path + " " + link_text.lower()).replace("-", " ")
+    searchable = (
+        path + " " + link_text.lower()
+    ).replace("-", " ")
 
     detail_keywords = [
         "internship",
@@ -374,7 +380,10 @@ def discover_internship_links(html, base_url, max_links=10):
         if parsed.hostname != base_hostname:
             continue
 
-        text = anchor.get_text(" ", strip=True).lower()
+        text = anchor.get_text(
+            " ",
+            strip=True
+        ).lower()
 
         if not is_individual_listing_url(full_url, text):
             continue
@@ -395,8 +404,7 @@ def fetch_multiple_pages(urls):
     """
     Fetch public pages and discover individual internship pages.
 
-    Directory pages are used only to discover links.
-    Likely individual listing pages are returned for extraction.
+    Directory pages are used to discover individual listings.
     """
 
     results = []
@@ -426,7 +434,6 @@ def fetch_multiple_pages(urls):
         if not html:
             continue
 
-        # Return the page only if it looks like an individual listing.
         if is_individual_listing_url(url):
             results.append({
                 "url": url,
