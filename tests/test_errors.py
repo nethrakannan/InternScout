@@ -48,4 +48,4 @@ def test_prepare_valid_record():
 
     assert result["valid"] is True
     assert result["record"]["title"] == "Python Intern"
-    assert result["record"]["fee_status"] == "fee unclear"
+    assert result["record"]["fee_status"] == "Not stated on source"
