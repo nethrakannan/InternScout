@@ -646,7 +646,9 @@ def extract_internships(html, source_url):
         return []
 
     soup = BeautifulSoup(html, "html.parser")
-
+    page_path = urlparse(source_url).path.rstrip("/").lower()
+    if page_path == "/internships":
+        return []
     # First: extract multiple cards from category/search pages.
     card_records = extract_internshala_cards(
         soup, source_url
