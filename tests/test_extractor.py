@@ -18,6 +18,9 @@ def test_extract_valid_job_posting():
             }
             </script>
         </head>
+        <body>
+            <h1>Python Intern</h1>
+        </body>
     </html>
     """
 
@@ -45,14 +48,46 @@ def test_extract_empty_page():
 
 def test_ignore_invalid_json():
     html = """
-    <script type="application/ld+json">
-    This is not valid JSON
-    </script>
+    <html>
+        <body>
+            <h1>Python Intern</h1>
+            <script type="application/ld+json">
+            This is not valid JSON
+            </script>
+        </body>
+    </html>
     """
 
     results = extract_internships(
         html,
-        "https://example.com"
+        "https://example.com/internship"
+    )
+
+    assert results == []
+
+
+def test_ignore_internship_directory_page():
+    html = """
+    <html>
+        <body>
+            <h1>Internships</h1>
+            <script type="application/ld+json">
+            {
+                "@context": "https://schema.org",
+                "@type": "JobPosting",
+                "title": "Python Intern",
+                "hiringOrganization": {
+                    "name": "Example Company"
+                }
+            }
+            </script>
+        </body>
+    </html>
+    """
+
+    results = extract_internships(
+        html,
+        "https://example.com/internships"
     )
 
     assert results == []
