@@ -94,7 +94,10 @@ def fetch_webpage(url):
 
         with sync_playwright() as playwright:
 
-            browser = playwright.chromium.launch(headless=True)
+            browser = playwright.chromium.launch(
+                headless=True,
+                channel="chromium"
+            )
 
             try:
 
