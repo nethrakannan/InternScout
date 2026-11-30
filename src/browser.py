@@ -111,7 +111,7 @@ def fetch_webpage(url):
             response = page.goto(
                 url,
                 wait_until="domcontentloaded",
-                timeout=15000
+                timeout=10000
             )
 
             if response is None or response.status >= 400:
@@ -249,17 +249,15 @@ def search_public_webpages(preferences=None, max_results=10):
     domain = domain.strip()
 
     if domain:
-        search_queries = [
-            f"{domain} internship opportunities India",
-            f"{domain} internships for students India",
-            f"{domain} internship stipend India",
-            f"{domain} work from home internship India"
-        ]
+    search_queries = [
+        f"{domain} internship opportunities India",
+        f"{domain} internships for students India"
+    ]
     else:
-        search_queries = [
-            "student internship opportunities India",
-            "paid internships for students India"
-        ]
+    search_queries = [
+        "student internship opportunities India",
+        "paid internships for students India"
+    ]
 
     try:
         max_results = int(max_results)
