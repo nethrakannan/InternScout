@@ -1,5 +1,6 @@
 
 import csv
+import re
 from pathlib import Path
 
 from .browser import (
@@ -9,8 +10,8 @@ from .browser import (
 )
 
 from .extractor import extract_internships
-
 from .validator import prepare_internship_record
+from .safety import MAX_PAGES_PER_RUN
 
 from .logger import (
     log_run_started,
@@ -20,9 +21,7 @@ from .logger import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
 RESULTS_FILE = PROJECT_ROOT / "data" / "results.csv"
-
 
 CSV_FIELDS = [
     "title",
@@ -46,7 +45,6 @@ def remove_duplicates(internships):
     seen = set()
 
     for internship in internships:
-
         key = (
             internship.get("title", "").strip().lower(),
             internship.get("company", "").strip().lower()
@@ -57,134 +55,6 @@ def remove_duplicates(internships):
             unique_records.append(internship)
 
     return unique_records
-
-
-def check_preference_match(internship, preferences):
-    """Identify clear contradictions with user preferences."""
-
-    reasons = []
-
-    duration = preferences.get(
-        "duration",
-        "Any duration"
-    )
-
-    actual_duration = internship.get(
-        "duration",
-        ""
-    )
-
-    if (
-        duration != "Any duration"
-        and actual_duration
-        and actual_duration.lower() not in [
-            "not specified",
-            "unknown"
-        ]
-        and duration.lower() not in actual_duration.lower()
-    ):
-        reasons.append("Duration does not match")
-
-    work_mode = preferences.get(
-        "work_mode",
-        "Any mode"
-    )
-
-    location = internship.get(
-        "location",
-        ""
-    ).lower()
-
-    if work_mode == "Remote / Online":
-
-        if any(
-            word in location
-            for word in [
-                "onsite",
-                "on-site",
-                "office",
-                "hybrid"
-            ]
-        ):
-            reasons.append("Work mode does not match")
-
-    stipend_preference = preferences.get(
-        "stipend",
-        "Any stipend"
-    )
-
-    actual_stipend = internship.get(
-        "stipend",
-        ""
-    ).lower()
-
-    if stipend_preference == "Paid internship":
-
-        if any(
-            word in actual_stipend
-            for word in [
-                "unpaid",
-                "no stipend",
-                "without stipend"
-            ]
-        ):
-            reasons.append("Internship is explicitly unpaid")
-
-    if stipend_preference == "Unpaid internship":
-
-        if (
-            actual_stipend
-            and actual_stipend not in [
-                "not specified",
-                "unknown"
-            ]
-            and any(char.isdigit() for char in actual_stipend)
-        ):
-            reasons.append("Stipend is specified")
-
-    return reasons
-
-
-def apply_preferences(internships, preferences):
-    """Keep records without clear preference contradictions."""
-
-    matching_records = []
-
-    for internship in internships:
-
-        reasons = check_preference_match(
-            internship,
-            preferences
-        )
-
-        if reasons:
-            continue
-
-        record = internship.copy()
-
-        record["match_status"] = "Needs review"
-
-        record["match_notes"] = (
-            "No clear mismatch found. "
-            "Manually verify the internship details."
-        )
-
-        if preferences.get("no_fee_required"):
-
-            if record.get("fee_status") != "no fee mentioned":
-                record["match_notes"] += (
-                    " No-fee status has not been confirmed."
-                )
-
-        if preferences.get("certificate") == "Certificate required":
-
-            record["match_notes"] += (
-                " Certificate availability needs confirmation."
-            )
-
-        matching_records.append(record)
-
-    return matching_records
 
 
 def save_results(internships):
@@ -208,7 +78,6 @@ def save_results(internships):
         )
 
         writer.writeheader()
-
         writer.writerows(internships)
 
 
@@ -226,16 +95,10 @@ def process_webpages(webpages):
             continue
 
         try:
-
-            extracted = extract_internships(
-                html,
-                url
-            )
-
+            extracted = extract_internships(html, url)
             all_internships.extend(extracted)
 
         except Exception as error:
-
             log_error(
                 f"Extraction failed for {url}: {error}"
             )
@@ -244,24 +107,210 @@ def process_webpages(webpages):
 
     for internship in all_internships:
 
-        result = prepare_internship_record(
-            internship
-        )
+        result = prepare_internship_record(internship)
 
         if result["valid"]:
-
-            valid_internships.append(
-                result["record"]
-            )
+            valid_internships.append(result["record"])
 
         else:
-
             log_error(
                 "Rejected internship record: "
                 + "; ".join(result["errors"])
             )
 
     return remove_duplicates(valid_internships)
+
+
+def domain_matches(internship, domain):
+    """Check whether an internship is relevant to the entered domain."""
+
+    searchable_text = " ".join([
+        internship.get("title", ""),
+        internship.get("company", ""),
+        internship.get("eligibility", "")
+    ]).lower()
+
+    domain = domain.lower().strip()
+
+    if domain in searchable_text:
+        return True
+
+    keywords = [
+        word for word in re.findall(r"[a-zA-Z0-9]+", domain)
+        if len(word) >= 3
+    ]
+
+    return any(
+        keyword in searchable_text
+        for keyword in keywords
+    )
+
+
+def run_domain_search(domain, max_results=30):
+    """
+    Search configured public internship sources for a user-entered domain.
+
+    The number of results depends on accessible pages and extracted listings.
+    """
+
+    log_run_started()
+
+    try:
+
+        if not isinstance(domain, str) or not domain.strip():
+            save_results([])
+            log_error("A valid internship domain was not provided.")
+            log_run_completed()
+            return []
+
+        domain = domain.strip()
+
+        try:
+            max_results = int(max_results)
+        except (TypeError, ValueError):
+            max_results = 30
+
+        max_results = max(1, min(max_results, 100))
+
+        preferences = {
+            "domain": domain
+        }
+
+        discovered_urls = search_public_webpages(
+            preferences,
+            max_results=MAX_PAGES_PER_RUN
+        )
+
+        safe_urls = validate_user_urls(
+            "\n".join(discovered_urls)
+        )
+
+        if not safe_urls:
+            save_results([])
+            log_error("No accessible public internship sources were found.")
+            log_run_completed()
+            return []
+
+        webpages = fetch_multiple_pages(safe_urls)
+
+        extracted_internships = process_webpages(webpages)
+
+        matching_internships = [
+            internship
+            for internship in extracted_internships
+            if domain_matches(internship, domain)
+        ]
+
+        matching_internships = matching_internships[:max_results]
+
+        for internship in matching_internships:
+            internship["match_status"] = "Needs review"
+            internship["match_notes"] = (
+                "Domain keyword match found. "
+                "Manually verify the internship details."
+            )
+
+        save_results(matching_internships)
+
+        log_run_completed()
+
+        return matching_internships
+
+    except Exception as error:
+
+        log_error(
+            f"Domain-based research failed: {error}"
+        )
+
+        save_results([])
+
+        log_run_completed()
+
+        return []
+
+
+def check_preference_match(internship, preferences):
+    """Identify clear contradictions with user preferences."""
+
+    reasons = []
+
+    duration = preferences.get("duration", "Any duration")
+    actual_duration = internship.get("duration", "")
+
+    if (
+        duration != "Any duration"
+        and actual_duration
+        and actual_duration.lower() not in ["not specified", "unknown"]
+        and duration.lower() not in actual_duration.lower()
+    ):
+        reasons.append("Duration does not match")
+
+    work_mode = preferences.get("work_mode", "Any mode")
+    location = internship.get("location", "").lower()
+
+    if work_mode == "Remote / Online":
+        if any(word in location for word in [
+            "onsite", "on-site", "office", "hybrid"
+        ]):
+            reasons.append("Work mode does not match")
+
+    stipend_preference = preferences.get("stipend", "Any stipend")
+    actual_stipend = internship.get("stipend", "").lower()
+
+    if stipend_preference == "Paid internship":
+        if any(word in actual_stipend for word in [
+            "unpaid", "no stipend", "without stipend"
+        ]):
+            reasons.append("Internship is explicitly unpaid")
+
+    if stipend_preference == "Unpaid internship":
+        if (
+            actual_stipend
+            and actual_stipend not in ["not specified", "unknown"]
+            and any(char.isdigit() for char in actual_stipend)
+        ):
+            reasons.append("Stipend is specified")
+
+    return reasons
+
+
+def apply_preferences(internships, preferences):
+    """Keep records without clear preference contradictions."""
+
+    matching_records = []
+
+    for internship in internships:
+
+        reasons = check_preference_match(
+            internship,
+            preferences
+        )
+
+        if reasons:
+            continue
+
+        record = internship.copy()
+        record["match_status"] = "Needs review"
+
+        record["match_notes"] = (
+            "No clear mismatch found. "
+            "Manually verify the internship details."
+        )
+
+        if preferences.get("no_fee_required"):
+            if record.get("fee_status") != "no fee mentioned":
+                record["match_notes"] += (
+                    " No-fee status has not been confirmed."
+                )
+
+        if preferences.get("certificate") == "Certificate required":
+            record["match_notes"] += (
+                " Certificate availability needs confirmation."
+            )
+
+        matching_records.append(record)
+
+    return matching_records
 
 
 def run_agent(urls):
@@ -272,56 +321,35 @@ def run_agent(urls):
     try:
 
         if isinstance(urls, (list, tuple)):
-
-            url_text = "\n".join(
-                str(url) for url in urls
-            )
+            url_text = "\n".join(str(url) for url in urls)
 
         elif isinstance(urls, str):
-
             url_text = urls
 
         else:
-
             url_text = ""
 
-        safe_urls = validate_user_urls(
-            url_text
-        )
+        safe_urls = validate_user_urls(url_text)
 
         if not safe_urls:
-
             save_results([])
-
-            log_error(
-                "No valid public URLs were supplied."
-            )
-
+            log_error("No valid public URLs were supplied.")
             log_run_completed()
-
             return []
 
-        webpages = fetch_multiple_pages(
-            safe_urls
-        )
-
-        internships = process_webpages(
-            webpages
-        )
+        webpages = fetch_multiple_pages(safe_urls)
+        internships = process_webpages(webpages)
 
         save_results(internships)
-
         log_run_completed()
 
         return internships
 
     except Exception as error:
 
-        log_error(
-            f"User URL research failed: {error}"
-        )
-
+        log_error(f"User URL research failed: {error}")
         save_results([])
+        log_run_completed()
 
         return []
 
@@ -335,28 +363,18 @@ def run_preference_search(preferences):
 
         discovered_urls = search_public_webpages(
             preferences,
-            max_results=10
+            max_results=MAX_PAGES_PER_RUN
         )
 
         if not discovered_urls:
-
             save_results([])
-
-            log_error(
-                "No public internship sources were available."
-            )
-
+            log_error("No public internship sources were available.")
             log_run_completed()
-
             return []
 
-        webpages = fetch_multiple_pages(
-            discovered_urls
-        )
+        webpages = fetch_multiple_pages(discovered_urls)
 
-        extracted_internships = process_webpages(
-            webpages
-        )
+        extracted_internships = process_webpages(webpages)
 
         matching_internships = apply_preferences(
             extracted_internships,
@@ -364,17 +382,14 @@ def run_preference_search(preferences):
         )
 
         save_results(matching_internships)
-
         log_run_completed()
 
         return matching_internships
 
     except Exception as error:
 
-        log_error(
-            f"Automatic research failed: {error}"
-        )
-
+        log_error(f"Automatic research failed: {error}")
         save_results([])
+        log_run_completed()
 
         return []
