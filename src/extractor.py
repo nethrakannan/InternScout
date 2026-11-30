@@ -48,7 +48,6 @@ def is_individual_listing_url(source_url):
     last_part = path.split("/")[-1]
 
     generic_pages = {
-        "internship",
         "internships",
         "jobs",
         "job",
@@ -273,7 +272,7 @@ def extract_fee_status(text):
     if any(re.search(pattern, text) for pattern in fee_patterns):
         return "Fee mentioned - review required"
 
-    return "Not stated on source"
+    return NOT_STATED
 
 
 def extract_jsonld_internships(soup, source_url):
@@ -323,10 +322,16 @@ def extract_jsonld_internships(soup, source_url):
             ]
 
             eligibility = " | ".join(eligibility_parts)
-            duration = clean_text(job.get("workHours"))
+
+            # workHours is not the internship duration.
+            # Do not report it as duration.
+            duration = NOT_STATED
+
             deadline = clean_text(job.get("validThrough"))
 
             description = clean_text(job.get("description"))
+
+            fee_status = extract_fee_status(description)
 
             evidence = {
                 "title": make_evidence(
@@ -346,8 +351,7 @@ def extract_jsonld_internships(soup, source_url):
                     job.get("baseSalary")
                 ),
                 "duration": make_evidence(
-                    duration, "JSON-LD JobPosting",
-                    job.get("workHours")
+                    duration, "Not available"
                 ),
                 "eligibility": make_evidence(
                     eligibility, "JSON-LD JobPosting",
@@ -358,7 +362,7 @@ def extract_jsonld_internships(soup, source_url):
                     job.get("validThrough")
                 ),
                 "fee_status": make_evidence(
-                    extract_fee_status(description),
+                    fee_status,
                     "Job description",
                     description
                 )
@@ -372,7 +376,7 @@ def extract_jsonld_internships(soup, source_url):
                     stipend=stipend,
                     duration=duration,
                     eligibility=eligibility,
-                    fee_status=extract_fee_status(description),
+                    fee_status=fee_status,
                     source_url=source_url,
                     evidence=evidence,
                     deadline=deadline
@@ -481,9 +485,6 @@ def extract_detail_page(soup, source_url):
         page_text,
         ["application deadline", "last date", "deadline"]
     )
-
-    # Do not guess a stipend from unrelated currency amounts.
-    # Do not guess eligibility from the general job description.
 
     fee_status = extract_fee_status(page_text)
 
