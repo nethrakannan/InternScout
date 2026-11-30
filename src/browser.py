@@ -1,5 +1,13 @@
 
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import (
+    urljoin,
+    urlsplit,
+    urlencode,
+    parse_qs,
+    unquote
+)
+
+from bs4 import BeautifulSoup
 
 from playwright.sync_api import (
     sync_playwright,
@@ -8,6 +16,9 @@ from playwright.sync_api import (
 
 from .safety import is_safe_public_url, MAX_PAGES_PER_RUN
 from .logger import log_page_visit, log_error
+
+
+SEARCH_ENGINE = "https://html.duckduckgo.com/html/"
 
 
 PUBLIC_INTERNSHIP_SOURCES = {
@@ -21,11 +32,13 @@ PUBLIC_INTERNSHIP_SOURCES = {
 
 def get_selected_source_urls(preferences=None):
     """Return configured public internship sources."""
+
     return list(PUBLIC_INTERNSHIP_SOURCES.values())
 
 
 def validate_user_urls(url_text):
     """Validate URLs pasted by the user."""
+
     if not isinstance(url_text, str):
         return []
 
@@ -33,6 +46,7 @@ def validate_user_urls(url_text):
     seen = set()
 
     for line in url_text.splitlines():
+
         url = line.strip()
 
         if not url or not is_safe_public_url(url):
@@ -60,10 +74,13 @@ def fetch_webpage(url):
         return None
 
     try:
+
         with sync_playwright() as playwright:
+
             browser = playwright.chromium.launch(headless=True)
 
             try:
+
                 page = browser.new_page()
                 page.set_default_timeout(15000)
 
@@ -98,6 +115,7 @@ def fetch_webpage(url):
                     return None
 
                 html = page.content()
+
                 log_page_visit(page.url)
 
                 return html
@@ -114,20 +132,182 @@ def fetch_webpage(url):
         return None
 
 
-def discover_internship_links(html, base_url, max_links=10):
-    """Discover likely individual internship links."""
+def extract_search_result_urls(html):
+    """Extract public website URLs from DuckDuckGo search results."""
 
-    from bs4 import BeautifulSoup
+    if not html:
+        return []
 
     soup = BeautifulSoup(html, "html.parser")
 
     discovered = []
     seen = set()
 
-    for anchor in soup.find_all("a", href=True):
+    for anchor in soup.select("a.result__a"):
+
         href = anchor.get("href", "").strip()
 
-        if not href or href.startswith(("javascript:", "mailto:", "#")):
+        if not href:
+            continue
+
+        parsed = urlsplit(href)
+
+        # DuckDuckGo sometimes wraps destination URLs in a redirect.
+        if parsed.hostname and "duckduckgo.com" in parsed.hostname:
+
+            query_values = parse_qs(parsed.query)
+
+            destination = query_values.get("uddg", [])
+
+            if destination:
+                href = unquote(destination[0])
+
+        if not href.startswith(("http://", "https://")):
+            continue
+
+        if not is_safe_public_url(href):
+            continue
+
+        parsed = urlsplit(href)
+
+        if not parsed.hostname:
+            continue
+
+        if parsed.hostname.endswith("duckduckgo.com"):
+            continue
+
+        # Ignore search engines and social platforms as final listings.
+        blocked_hosts = [
+            "google.com",
+            "bing.com",
+            "facebook.com",
+            "instagram.com",
+            "linkedin.com",
+            "youtube.com"
+        ]
+
+        hostname = parsed.hostname.lower()
+
+        if any(
+            hostname == blocked or hostname.endswith("." + blocked)
+            for blocked in blocked_hosts
+        ):
+            continue
+
+        clean_url = href.split("#")[0]
+
+        if clean_url not in seen:
+            seen.add(clean_url)
+            discovered.append(clean_url)
+
+    return discovered
+
+
+def search_public_webpages(preferences=None, max_results=10):
+    """
+    Search public web results for internships in the requested domain.
+
+    Returns URLs of accessible public internship listing pages.
+    """
+
+    preferences = preferences or {}
+
+    domain = preferences.get("domain", "")
+
+    if not isinstance(domain, str):
+        domain = ""
+
+    domain = domain.strip()
+
+    if domain:
+        search_queries = [
+            f"{domain} internship opportunities",
+            f"{domain} internships for students",
+            f"{domain} internship stipend India",
+            f"{domain} work from home internship"
+        ]
+    else:
+        search_queries = [
+            "student internship opportunities India",
+            "paid internships for students India"
+        ]
+
+    try:
+        max_results = int(max_results)
+    except (TypeError, ValueError):
+        max_results = 10
+
+    max_results = max(1, min(max_results, 100))
+
+    all_urls = []
+    seen = set()
+
+    for query in search_queries:
+
+        if len(all_urls) >= max_results:
+            break
+
+        search_url = SEARCH_ENGINE + "?" + urlencode({
+            "q": query
+        })
+
+        html = fetch_webpage(search_url)
+
+        if not html:
+            continue
+
+        result_urls = extract_search_result_urls(html)
+
+        for url in result_urls:
+
+            if url not in seen:
+                seen.add(url)
+                all_urls.append(url)
+
+            if len(all_urls) >= max_results:
+                break
+
+    # Add the known internship portals as additional sources.
+    for url in get_selected_source_urls(preferences):
+
+        if url not in seen and len(all_urls) < max_results:
+            seen.add(url)
+            all_urls.append(url)
+
+    return all_urls
+
+
+def discover_internship_links(html, base_url, max_links=10):
+    """Discover likely individual internship and pagination links."""
+
+    if not html:
+        return []
+
+    soup = BeautifulSoup(html, "html.parser")
+
+    discovered = []
+    seen = set()
+
+    keywords = [
+        "internship",
+        "intern",
+        "trainee",
+        "career",
+        "job",
+        "opportunity",
+        "page"
+    ]
+
+    base_hostname = urlsplit(base_url).hostname
+
+    for anchor in soup.find_all("a", href=True):
+
+        href = anchor.get("href", "").strip()
+
+        if not href:
+            continue
+
+        if href.startswith(("javascript:", "mailto:", "#")):
             continue
 
         full_url = urljoin(base_url, href)
@@ -138,7 +318,7 @@ def discover_internship_links(html, base_url, max_links=10):
         parsed = urlsplit(full_url)
 
         # Only follow links on the same website.
-        if parsed.hostname != urlsplit(base_url).hostname:
+        if parsed.hostname != base_hostname:
             continue
 
         text = anchor.get_text(" ", strip=True).lower()
@@ -146,19 +326,17 @@ def discover_internship_links(html, base_url, max_links=10):
 
         likely_internship = any(
             word in path or word in text
-            for word in [
-                "internship",
-                "intern",
-                "trainee"
-            ]
+            for word in keywords
         )
 
         if not likely_internship:
             continue
 
-        if full_url not in seen:
-            seen.add(full_url)
-            discovered.append(full_url)
+        clean_url = full_url.split("#")[0]
+
+        if clean_url not in seen:
+            seen.add(clean_url)
+            discovered.append(clean_url)
 
         if len(discovered) >= max_links:
             break
@@ -167,7 +345,7 @@ def discover_internship_links(html, base_url, max_links=10):
 
 
 def fetch_multiple_pages(urls):
-    """Fetch listing pages and discover individual internship pages."""
+    """Fetch public listing pages and discover individual internship pages."""
 
     results = []
     visited = set()
@@ -176,10 +354,14 @@ def fetch_multiple_pages(urls):
         return results
 
     for url in urls:
+
         if len(visited) >= MAX_PAGES_PER_RUN:
             break
 
         if url in visited:
+            continue
+
+        if not is_safe_public_url(url):
             continue
 
         visited.add(url)
@@ -206,6 +388,7 @@ def fetch_multiple_pages(urls):
         )
 
         for link in individual_links:
+
             if len(visited) >= MAX_PAGES_PER_RUN:
                 break
 
@@ -223,11 +406,3 @@ def fetch_multiple_pages(urls):
                 })
 
     return results
-
-
-def search_public_webpages(preferences=None, max_results=10):
-    """Return configured public internship sources."""
-
-    urls = get_selected_source_urls(preferences)
-
-    return urls[:min(max_results, MAX_PAGES_PER_RUN)]
