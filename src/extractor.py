@@ -486,6 +486,23 @@ def extract_detail_page(soup, source_url):
         ["application deadline", "last date", "deadline"]
     )
 
+    # A heading alone is not enough to establish an internship listing.
+    additional_details = [
+        company,
+        location,
+        stipend,
+        duration,
+        eligibility,
+        deadline
+    ]
+
+    if not any(
+        value.strip()
+        for value in additional_details
+        if isinstance(value, str)
+    ):
+        return []
+
     fee_status = extract_fee_status(page_text)
 
     evidence = {
