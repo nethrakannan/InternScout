@@ -88,6 +88,12 @@ def fetch_webpage(url):
     if not is_safe_public_url(url):
         log_error("Blocked an unsafe URL.")
         return None
+        
+    if urlsplit(url).path.lower().endswith(
+        (".pdf", ".doc", ".docx", ".zip")
+    ):
+        log_error("Skipped a document instead of a webpage.")
+        return None
 
     browser = None
 
