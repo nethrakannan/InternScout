@@ -378,6 +378,14 @@ def discover_internship_links(html, base_url, max_links=10):
 
         full_url = urljoin(base_url, href)
 
+        if urlsplit(full_url).path.lower().endswith(
+            (".pdf", ".doc", ".docx", ".zip")
+        ):
+            continue
+
+        if not is_safe_public_url(full_url):
+            continue
+
         if not is_safe_public_url(full_url):
             continue
 
