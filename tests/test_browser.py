@@ -1,7 +1,7 @@
-
 from unittest.mock import patch
 
 from src.browser import fetch_webpage, fetch_multiple_pages
+from src.safety import MAX_PAGES_PER_RUN
 
 
 def test_block_unsafe_url():
@@ -14,7 +14,7 @@ def test_block_unsafe_url():
 def test_fetch_multiple_pages_respects_limit():
     urls = [
         f"https://example.com/page{i}"
-        for i in range(15)
+        for i in range(MAX_PAGES_PER_RUN + 5)
     ]
 
     with patch(
@@ -24,8 +24,8 @@ def test_fetch_multiple_pages_respects_limit():
 
         results = fetch_multiple_pages(urls)
 
-    assert mock_fetch.call_count == 10
-    assert len(results) == 10
+    assert mock_fetch.call_count == MAX_PAGES_PER_RUN
+    assert len(results) == MAX_PAGES_PER_RUN
 
 
 def test_fetch_multiple_pages_handles_failed_page():
@@ -35,7 +35,6 @@ def test_fetch_multiple_pages_handles_failed_page():
         "src.browser.fetch_webpage",
         return_value=None
     ):
-
         results = fetch_multiple_pages(urls)
 
     assert results == []
