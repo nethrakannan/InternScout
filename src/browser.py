@@ -30,6 +30,23 @@ PUBLIC_INTERNSHIP_SOURCES = {
 }
 
 
+GENERIC_PAGE_NAMES = {
+    "internships",
+    "jobs",
+    "careers",
+    "career",
+    "opportunities",
+    "opportunity",
+    "home",
+    "search",
+    "login",
+    "signup",
+    "register",
+    "about",
+    "contact"
+}
+
+
 def get_selected_source_urls(preferences=None):
     """Return configured public internship sources."""
 
@@ -152,11 +169,9 @@ def extract_search_result_urls(html):
 
         parsed = urlsplit(href)
 
-        # DuckDuckGo sometimes wraps destination URLs in a redirect.
         if parsed.hostname and "duckduckgo.com" in parsed.hostname:
 
             query_values = parse_qs(parsed.query)
-
             destination = query_values.get("uddg", [])
 
             if destination:
@@ -176,7 +191,6 @@ def extract_search_result_urls(html):
         if parsed.hostname.endswith("duckduckgo.com"):
             continue
 
-        # Ignore search engines and social platforms as final listings.
         blocked_hosts = [
             "google.com",
             "bing.com",
@@ -207,7 +221,8 @@ def search_public_webpages(preferences=None, max_results=10):
     """
     Search public web results for internships in the requested domain.
 
-    Returns URLs of accessible public internship listing pages.
+    Search results and configured portals are discovery sources.
+    Individual internship pages are collected separately.
     """
 
     preferences = preferences or {}
@@ -221,10 +236,10 @@ def search_public_webpages(preferences=None, max_results=10):
 
     if domain:
         search_queries = [
-            f"{domain} internship opportunities",
-            f"{domain} internships for students",
+            f"{domain} internship opportunities India",
+            f"{domain} internships for students India",
             f"{domain} internship stipend India",
-            f"{domain} work from home internship"
+            f"{domain} work from home internship India"
         ]
     else:
         search_queries = [
@@ -267,7 +282,6 @@ def search_public_webpages(preferences=None, max_results=10):
             if len(all_urls) >= max_results:
                 break
 
-    # Add the known internship portals as additional sources.
     for url in get_selected_source_urls(preferences):
 
         if url not in seen and len(all_urls) < max_results:
@@ -277,8 +291,55 @@ def search_public_webpages(preferences=None, max_results=10):
     return all_urls
 
 
+def is_individual_listing_url(url, link_text=""):
+    """Identify likely individual internship pages, not directory pages."""
+
+    parsed = urlsplit(url)
+    path = parsed.path.lower().strip("/")
+
+    if not path:
+        return False
+
+    segments = [
+        segment for segment in path.split("/")
+        if segment
+    ]
+
+    if not segments:
+        return False
+
+    last_segment = segments[-1]
+
+    # Reject common category and directory pages.
+    if last_segment in GENERIC_PAGE_NAMES:
+        return False
+
+    if last_segment.startswith((
+        "internship-in-",
+        "internships-in-",
+        "jobs-in-",
+        "internships-for-"
+    )):
+        return False
+
+    searchable = (path + " " + link_text.lower()).replace("-", " ")
+
+    detail_keywords = [
+        "internship",
+        "intern",
+        "trainee",
+        "job",
+        "position"
+    ]
+
+    return any(
+        keyword in searchable
+        for keyword in detail_keywords
+    )
+
+
 def discover_internship_links(html, base_url, max_links=10):
-    """Discover likely individual internship and pagination links."""
+    """Discover likely individual internship listing links."""
 
     if not html:
         return []
@@ -287,16 +348,6 @@ def discover_internship_links(html, base_url, max_links=10):
 
     discovered = []
     seen = set()
-
-    keywords = [
-        "internship",
-        "intern",
-        "trainee",
-        "career",
-        "job",
-        "opportunity",
-        "page"
-    ]
 
     base_hostname = urlsplit(base_url).hostname
 
@@ -317,19 +368,12 @@ def discover_internship_links(html, base_url, max_links=10):
 
         parsed = urlsplit(full_url)
 
-        # Only follow links on the same website.
         if parsed.hostname != base_hostname:
             continue
 
         text = anchor.get_text(" ", strip=True).lower()
-        path = parsed.path.lower()
 
-        likely_internship = any(
-            word in path or word in text
-            for word in keywords
-        )
-
-        if not likely_internship:
+        if not is_individual_listing_url(full_url, text):
             continue
 
         clean_url = full_url.split("#")[0]
@@ -345,7 +389,12 @@ def discover_internship_links(html, base_url, max_links=10):
 
 
 def fetch_multiple_pages(urls):
-    """Fetch public listing pages and discover individual internship pages."""
+    """
+    Fetch public pages and discover individual internship pages.
+
+    Directory pages are used only to discover links.
+    Likely individual listing pages are returned for extraction.
+    """
 
     results = []
     visited = set()
@@ -357,6 +406,9 @@ def fetch_multiple_pages(urls):
 
         if len(visited) >= MAX_PAGES_PER_RUN:
             break
+
+        if not isinstance(url, str):
+            continue
 
         if url in visited:
             continue
@@ -371,10 +423,12 @@ def fetch_multiple_pages(urls):
         if not html:
             continue
 
-        results.append({
-            "url": url,
-            "html": html
-        })
+        # Return the page only if it looks like an individual listing.
+        if is_individual_listing_url(url):
+            results.append({
+                "url": url,
+                "html": html
+            })
 
         remaining = MAX_PAGES_PER_RUN - len(visited)
 
@@ -399,10 +453,12 @@ def fetch_multiple_pages(urls):
 
             detail_html = fetch_webpage(link)
 
-            if detail_html:
-                results.append({
-                    "url": link,
-                    "html": detail_html
-                })
+            if not detail_html:
+                continue
+
+            results.append({
+                "url": link,
+                "html": detail_html
+            })
 
     return results
