@@ -61,17 +61,13 @@ def remove_duplicates(internships):
 
 
 def save_results(internships):
-    RESULTS_FILE.parent.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+    RESULTS_FILE.parent.mkdir(parents=True, exist_ok=True)
 
     with RESULTS_FILE.open(
         "w",
         newline="",
         encoding="utf-8"
     ) as file:
-
         writer = csv.DictWriter(
             file,
             fieldnames=CSV_FIELDS,
@@ -96,6 +92,9 @@ def save_results(internships):
 def process_webpages(webpages):
     all_internships = []
 
+    print("\n========== EXTRACTION DIAGNOSTICS ==========")
+    print("Pages received:", len(webpages))
+
     for webpage in webpages:
         html = webpage.get("html", "")
         url = webpage.get("url", "")
@@ -103,14 +102,18 @@ def process_webpages(webpages):
         if not html or not url:
             continue
 
+        print("\nExtracting:", url)
+
         try:
             extracted = extract_internships(html, url)
+            print("Records extracted:", len(extracted))
             all_internships.extend(extracted)
 
         except Exception as error:
-            log_error(
-                f"Extraction failed for {url}: {error}"
-            )
+            print("Extraction error:", error)
+            log_error(f"Extraction failed for {url}: {error}")
+
+    print("\nTotal extracted:", len(all_internships))
 
     valid_internships = []
 
@@ -120,17 +123,21 @@ def process_webpages(webpages):
         if result["valid"]:
             valid_internships.append(result["record"])
         else:
+            print("Rejected record:", result["errors"])
             log_error(
                 "Rejected internship record: "
                 + "; ".join(result["errors"])
             )
 
-    return remove_duplicates(valid_internships)
+    valid_internships = remove_duplicates(valid_internships)
+
+    print("Valid unique records:", len(valid_internships))
+    print("============================================\n")
+
+    return valid_internships
 
 
 def domain_matches(internship, domain):
-    """Use flexible keyword matching to avoid discarding relevant records."""
-
     searchable_text = " ".join([
         internship.get("title", ""),
         internship.get("company", ""),
@@ -155,24 +162,17 @@ def domain_matches(internship, domain):
     }
 
     keywords = [
-        word
-        for word in re.findall(r"[a-zA-Z0-9]+", domain)
+        word for word in re.findall(r"[a-zA-Z0-9]+", domain)
         if word not in ignored_words
     ]
 
     if not keywords:
         return True
 
-    # Match if at least one meaningful domain keyword is present.
-    return any(
-        keyword in searchable_text
-        for keyword in keywords
-    )
+    return any(keyword in searchable_text for keyword in keywords)
 
 
 def run_domain_search(domain, max_results=30):
-    """Search public internship sources for a user-entered domain."""
-
     log_run_started()
 
     try:
@@ -191,18 +191,25 @@ def run_domain_search(domain, max_results=30):
 
         max_results = max(1, min(max_results, 100))
 
-        preferences = {
-            "domain": domain
-        }
+        preferences = {"domain": domain}
 
         discovered_urls = search_public_webpages(
             preferences,
             max_results=MAX_PAGES_PER_RUN
         )
 
+        print("\n========== SEARCH DIAGNOSTICS ==========")
+        print("Search domain:", domain)
+        print("Discovered URLs:", len(discovered_urls))
+
+        for url in discovered_urls:
+            print(url)
+
         safe_urls = validate_user_urls(
             "\n".join(discovered_urls)
         )
+
+        print("\nSafe URLs:", len(safe_urls))
 
         if not safe_urls:
             save_results([])
@@ -211,6 +218,11 @@ def run_domain_search(domain, max_results=30):
             return []
 
         webpages = fetch_multiple_pages(safe_urls)
+
+        print("\nFetched pages:", len(webpages))
+
+        for page in webpages:
+            print(page.get("url", ""))
 
         extracted_internships = process_webpages(webpages)
 
@@ -221,6 +233,9 @@ def run_domain_search(domain, max_results=30):
         ]
 
         matching_internships = matching_internships[:max_results]
+
+        print("\nDomain-matching records:", len(matching_internships))
+        print("========================================\n")
 
         for internship in matching_internships:
             internship["match_status"] = "Needs review"
@@ -235,9 +250,7 @@ def run_domain_search(domain, max_results=30):
         return matching_internships
 
     except Exception as error:
-        log_error(
-            f"Domain-based research failed: {error}"
-        )
+        log_error(f"Domain-based research failed: {error}")
         save_results([])
         log_run_completed()
         return []
@@ -298,17 +311,13 @@ def apply_preferences(internships, preferences):
     matching_records = []
 
     for internship in internships:
-        reasons = check_preference_match(
-            internship,
-            preferences
-        )
+        reasons = check_preference_match(internship, preferences)
 
         if reasons:
             continue
 
         record = internship.copy()
         record["match_status"] = "Needs review"
-
         record["match_notes"] = (
             "No clear mismatch found. "
             "Manually verify the internship details."
@@ -331,8 +340,6 @@ def apply_preferences(internships, preferences):
 
 
 def run_agent(urls):
-    """Research public internship URLs supplied by the user."""
-
     log_run_started()
 
     try:
@@ -367,8 +374,6 @@ def run_agent(urls):
 
 
 def run_preference_search(preferences):
-    """Research configured public internship sources."""
-
     log_run_started()
 
     try:
@@ -377,15 +382,9 @@ def run_preference_search(preferences):
             max_results=MAX_PAGES_PER_RUN
         )
 
-        if not discovered_urls:
-            save_results([])
-            log_error("No public internship sources were available.")
-            log_run_completed()
-            return []
+        print("\nPreference search discovered:", len(discovered_urls))
 
-        safe_urls = validate_user_urls(
-            "\n".join(discovered_urls)
-        )
+        safe_urls = validate_user_urls("\n".join(discovered_urls))
 
         webpages = fetch_multiple_pages(safe_urls)
         extracted_internships = process_webpages(webpages)
