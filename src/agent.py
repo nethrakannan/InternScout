@@ -44,8 +44,6 @@ CSV_FIELDS = [
 
 
 def remove_duplicates(internships):
-    """Remove duplicate internship records."""
-
     unique_records = []
     seen = set()
 
@@ -63,8 +61,6 @@ def remove_duplicates(internships):
 
 
 def save_results(internships):
-    """Save internship records to CSV while preserving evidence."""
-
     RESULTS_FILE.parent.mkdir(
         parents=True,
         exist_ok=True
@@ -86,7 +82,6 @@ def save_results(internships):
 
         for internship in internships:
             row = internship.copy()
-
             evidence = row.get("evidence", {})
 
             if isinstance(evidence, dict):
@@ -99,12 +94,9 @@ def save_results(internships):
 
 
 def process_webpages(webpages):
-    """Extract and validate internship records from webpages."""
-
     all_internships = []
 
     for webpage in webpages:
-
         html = webpage.get("html", "")
         url = webpage.get("url", "")
 
@@ -123,12 +115,10 @@ def process_webpages(webpages):
     valid_internships = []
 
     for internship in all_internships:
-
         result = prepare_internship_record(internship)
 
         if result["valid"]:
             valid_internships.append(result["record"])
-
         else:
             log_error(
                 "Rejected internship record: "
@@ -139,18 +129,19 @@ def process_webpages(webpages):
 
 
 def domain_matches(internship, domain):
-    """Match a domain using meaningful keywords, not generic words."""
+    """Use flexible keyword matching to avoid discarding relevant records."""
 
     searchable_text = " ".join([
         internship.get("title", ""),
         internship.get("company", ""),
-        internship.get("eligibility", "")
+        internship.get("eligibility", ""),
+        internship.get("location", "")
     ]).lower()
 
     domain = domain.lower().strip()
 
     if not domain:
-        return False
+        return True
 
     if domain in searchable_text:
         return True
@@ -170,9 +161,10 @@ def domain_matches(internship, domain):
     ]
 
     if not keywords:
-        return False
+        return True
 
-    return all(
+    # Match if at least one meaningful domain keyword is present.
+    return any(
         keyword in searchable_text
         for keyword in keywords
     )
@@ -184,7 +176,6 @@ def run_domain_search(domain, max_results=30):
     log_run_started()
 
     try:
-
         if not isinstance(domain, str) or not domain.strip():
             save_results([])
             log_error("A valid internship domain was not provided.")
@@ -234,32 +225,25 @@ def run_domain_search(domain, max_results=30):
         for internship in matching_internships:
             internship["match_status"] = "Needs review"
             internship["match_notes"] = (
-                "Domain keyword match found. "
+                "At least one domain keyword matched. "
                 "Manually verify the internship details."
             )
 
         save_results(matching_internships)
-
         log_run_completed()
 
         return matching_internships
 
     except Exception as error:
-
         log_error(
             f"Domain-based research failed: {error}"
         )
-
         save_results([])
-
         log_run_completed()
-
         return []
 
 
 def check_preference_match(internship, preferences):
-    """Identify clear contradictions with user preferences."""
-
     reasons = []
 
     duration = preferences.get("duration", "Any duration")
@@ -311,12 +295,9 @@ def check_preference_match(internship, preferences):
 
 
 def apply_preferences(internships, preferences):
-    """Keep records without clear preference contradictions."""
-
     matching_records = []
 
     for internship in internships:
-
         reasons = check_preference_match(
             internship,
             preferences
@@ -355,13 +336,10 @@ def run_agent(urls):
     log_run_started()
 
     try:
-
         if isinstance(urls, (list, tuple)):
             url_text = "\n".join(str(url) for url in urls)
-
         elif isinstance(urls, str):
             url_text = urls
-
         else:
             url_text = ""
 
@@ -382,11 +360,9 @@ def run_agent(urls):
         return internships
 
     except Exception as error:
-
         log_error(f"User URL research failed: {error}")
         save_results([])
         log_run_completed()
-
         return []
 
 
@@ -396,7 +372,6 @@ def run_preference_search(preferences):
     log_run_started()
 
     try:
-
         discovered_urls = search_public_webpages(
             preferences,
             max_results=MAX_PAGES_PER_RUN
@@ -413,7 +388,6 @@ def run_preference_search(preferences):
         )
 
         webpages = fetch_multiple_pages(safe_urls)
-
         extracted_internships = process_webpages(webpages)
 
         matching_internships = apply_preferences(
@@ -427,9 +401,7 @@ def run_preference_search(preferences):
         return matching_internships
 
     except Exception as error:
-
         log_error(f"Automatic research failed: {error}")
         save_results([])
         log_run_completed()
-
         return []
