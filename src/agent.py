@@ -1,5 +1,6 @@
 
 import csv
+import json
 import re
 from pathlib import Path
 
@@ -23,6 +24,8 @@ from .logger import (
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RESULTS_FILE = PROJECT_ROOT / "data" / "results.csv"
 
+NOT_STATED = "Not stated on source"
+
 CSV_FIELDS = [
     "title",
     "company",
@@ -30,9 +33,11 @@ CSV_FIELDS = [
     "stipend",
     "duration",
     "eligibility",
+    "deadline",
     "fee_status",
     "source_url",
     "verification_status",
+    "evidence",
     "match_status",
     "match_notes"
 ]
@@ -58,7 +63,7 @@ def remove_duplicates(internships):
 
 
 def save_results(internships):
-    """Save internship records to CSV."""
+    """Save internship records to CSV while preserving evidence."""
 
     RESULTS_FILE.parent.mkdir(
         parents=True,
@@ -78,7 +83,19 @@ def save_results(internships):
         )
 
         writer.writeheader()
-        writer.writerows(internships)
+
+        for internship in internships:
+            row = internship.copy()
+
+            evidence = row.get("evidence", {})
+
+            if isinstance(evidence, dict):
+                row["evidence"] = json.dumps(
+                    evidence,
+                    ensure_ascii=False
+                )
+
+            writer.writerow(row)
 
 
 def process_webpages(webpages):
@@ -122,7 +139,7 @@ def process_webpages(webpages):
 
 
 def domain_matches(internship, domain):
-    """Check whether an internship is relevant to the entered domain."""
+    """Match a domain using meaningful keywords, not generic words."""
 
     searchable_text = " ".join([
         internship.get("title", ""),
@@ -132,26 +149,37 @@ def domain_matches(internship, domain):
 
     domain = domain.lower().strip()
 
+    if not domain:
+        return False
+
     if domain in searchable_text:
         return True
 
+    ignored_words = {
+        "intern", "internship", "development",
+        "developer", "engineering", "engineer",
+        "technology", "technologies", "programming",
+        "trainee", "training", "job", "jobs",
+        "work", "online", "remote"
+    }
+
     keywords = [
-        word for word in re.findall(r"[a-zA-Z0-9]+", domain)
-        if len(word) >= 3
+        word
+        for word in re.findall(r"[a-zA-Z0-9]+", domain)
+        if word not in ignored_words
     ]
 
-    return any(
+    if not keywords:
+        return False
+
+    return all(
         keyword in searchable_text
         for keyword in keywords
     )
 
 
 def run_domain_search(domain, max_results=30):
-    """
-    Search configured public internship sources for a user-entered domain.
-
-    The number of results depends on accessible pages and extracted listings.
-    """
+    """Search public internship sources for a user-entered domain."""
 
     log_run_started()
 
@@ -240,7 +268,11 @@ def check_preference_match(internship, preferences):
     if (
         duration != "Any duration"
         and actual_duration
-        and actual_duration.lower() not in ["not specified", "unknown"]
+        and actual_duration.lower() not in [
+            "not specified",
+            "not stated on source",
+            "unknown"
+        ]
         and duration.lower() not in actual_duration.lower()
     ):
         reasons.append("Duration does not match")
@@ -266,7 +298,11 @@ def check_preference_match(internship, preferences):
     if stipend_preference == "Unpaid internship":
         if (
             actual_stipend
-            and actual_stipend not in ["not specified", "unknown"]
+            and actual_stipend not in [
+                "not specified",
+                "not stated on source",
+                "unknown"
+            ]
             and any(char.isdigit() for char in actual_stipend)
         ):
             reasons.append("Stipend is specified")
@@ -372,7 +408,11 @@ def run_preference_search(preferences):
             log_run_completed()
             return []
 
-        webpages = fetch_multiple_pages(discovered_urls)
+        safe_urls = validate_user_urls(
+            "\n".join(discovered_urls)
+        )
+
+        webpages = fetch_multiple_pages(safe_urls)
 
         extracted_internships = process_webpages(webpages)
 
