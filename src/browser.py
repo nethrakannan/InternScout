@@ -88,7 +88,7 @@ def fetch_webpage(url):
     if not is_safe_public_url(url):
         log_error("Blocked an unsafe URL.")
         return None
-        
+
     if urlsplit(url).path.lower().endswith(
         (".pdf", ".doc", ".docx", ".zip")
     ):
@@ -384,9 +384,6 @@ def discover_internship_links(html, base_url, max_links=10):
         if not is_safe_public_url(full_url):
             continue
 
-        if not is_safe_public_url(full_url):
-            continue
-
         parsed = urlsplit(full_url)
 
         if parsed.hostname != base_hostname:
@@ -446,11 +443,10 @@ def fetch_multiple_pages(urls):
         if not html:
             continue
 
-       results.append({
-           "url": url,
-           "html": html
-       })
-        
+        results.append({
+            "url": url,
+            "html": html
+        })
 
         remaining = MAX_PAGES_PER_RUN - len(visited)
 
