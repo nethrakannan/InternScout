@@ -138,39 +138,151 @@ def process_webpages(webpages):
 
 
 def domain_matches(internship, domain):
-    searchable_text = " ".join([
-        internship.get("title", ""),
-        internship.get("company", ""),
-        internship.get("eligibility", ""),
-        internship.get("location", "")
-    ]).lower()
+    """
+    Match internships using relevant role titles and skills.
+    Company names and locations are not used to decide the domain.
+    """
+
+    title = internship.get("title", "")
+    eligibility = internship.get("eligibility", "")
+
+    searchable_text = f"{title} {eligibility}".lower()
+    searchable_text = re.sub(r"[^a-z0-9+#.]+", " ", searchable_text)
+    searchable_text = re.sub(r"\s+", " ", searchable_text).strip()
 
     domain = domain.lower().strip()
+    domain = re.sub(r"[^a-z0-9+#.]+", " ", domain)
+    domain = re.sub(r"\s+", " ", domain).strip()
 
     if not domain:
-        return True
+        return False
 
-    if domain in searchable_text:
-        return True
+    # Related terms for common internship domains.
+    domain_keywords = {
+        "cyber security": [
+            "cyber security",
+            "cybersecurity",
+            "ethical hacking",
+            "information security",
+            "network security",
+            "penetration testing",
+            "security analyst",
+            "application security",
+            "soc analyst"
+        ],
 
-    ignored_words = {
-        "intern", "internship", "development",
-        "developer", "engineering", "engineer",
-        "technology", "technologies", "programming",
-        "trainee", "training", "job", "jobs",
-        "work", "online", "remote"
+        "cybersecurity": [
+            "cyber security",
+            "cybersecurity",
+            "ethical hacking",
+            "information security",
+            "network security",
+            "penetration testing",
+            "security analyst",
+            "application security",
+            "soc analyst"
+        ],
+
+        "data science": [
+            "data science",
+            "data scientist",
+            "data analytics",
+            "data analyst",
+            "machine learning",
+            "statistical analysis",
+            "predictive modelling",
+            "predictive modeling"
+        ],
+
+        "web development": [
+            "web development",
+            "web developer",
+            "frontend development",
+            "front end development",
+            "backend development",
+            "back end development",
+            "full stack development",
+            "fullstack development",
+            "html",
+            "css",
+            "javascript",
+            "react",
+            "angular",
+            "node.js",
+            "wordpress"
+        ],
+
+        "aiml": [
+            "artificial intelligence",
+            "machine learning",
+            "deep learning",
+            "generative ai",
+            "natural language processing",
+            "computer vision",
+            "neural networks"
+        ],
+
+        "ai ml": [
+            "artificial intelligence",
+            "machine learning",
+            "deep learning",
+            "generative ai",
+            "natural language processing",
+            "computer vision",
+            "neural networks"
+        ],
+
+        "artificial intelligence": [
+            "artificial intelligence",
+            "machine learning",
+            "deep learning",
+            "generative ai",
+            "natural language processing",
+            "computer vision"
+        ],
+
+        "machine learning": [
+            "machine learning",
+            "artificial intelligence",
+            "deep learning",
+            "neural networks",
+            "natural language processing"
+        ],
+
+        "python": [
+            "python",
+            "python programming",
+            "python developer",
+            "django",
+            "flask"
+        ],
+
+        "java": [
+            "java programming",
+            "java developer",
+            "core java",
+            "spring boot"
+        ]
     }
 
-    keywords = [
-        word for word in re.findall(r"[a-zA-Z0-9]+", domain)
-        if word not in ignored_words
-    ]
+    keywords = domain_keywords.get(domain)
 
     if not keywords:
-        return True
+        keywords = [domain]
 
-    return any(keyword in searchable_text for keyword in keywords)
+    for keyword in keywords:
+        keyword = keyword.lower().strip()
 
+        pattern = (
+            r"(?<![a-z0-9])"
+            + re.escape(keyword).replace(r"\ ", r"\s+")
+            + r"(?![a-z0-9])"
+        )
+
+        if re.search(pattern, searchable_text):
+            return True
+
+    return False
 
 def run_domain_search(domain, max_results=30):
     log_run_started()
@@ -217,7 +329,10 @@ def run_domain_search(domain, max_results=30):
             log_run_completed()
             return []
 
-        webpages = fetch_multiple_pages(safe_urls)
+        webpages = fetch_multiple_pages(
+            safe_urls,
+            domain=domain
+        )
 
         print("\nFetched pages:", len(webpages))
 
