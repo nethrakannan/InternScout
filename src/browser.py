@@ -409,19 +409,72 @@ def discover_internship_links(html, base_url, max_links=10):
     return discovered
 
 
-def fetch_multiple_pages(urls):
+def fetch_multiple_pages(urls, domain=None):
     """
-    Fetch public pages and discover individual internship pages.
-
-    Directory pages are used to discover individual listings.
+    Fetch every main source first.
+    Then prioritize category pages related to the requested domain.
+    This prevents AICTE pages from using the entire page limit.
     """
 
     results = []
     visited = set()
+    discovered_links = []
+    discovered_seen = set()
 
     if not isinstance(urls, (list, tuple)):
         return results
 
+    domain_text = (domain or "").lower().strip()
+
+    # Domain-specific words used to prioritize relevant category pages.
+    category_terms = {
+        "cyber security": [
+            "cyber-security", "cybersecurity", "ethical-hacking",
+            "information-security", "network-security"
+        ],
+        "data science": [
+            "data-science", "data-analytics", "analytics",
+            "machine-learning"
+        ],
+        "aiml": [
+            "artificial-intelligence", "machine-learning",
+            "ai-internship"
+        ],
+        "ai ml": [
+            "artificial-intelligence", "machine-learning",
+            "ai-internship"
+        ],
+        "artificial intelligence": [
+            "artificial-intelligence", "machine-learning"
+        ],
+        "machine learning": [
+            "machine-learning", "artificial-intelligence"
+        ],
+        "web development": [
+            "web-development", "frontend", "front-end",
+            "backend", "back-end", "full-stack",
+            "computer-science"
+        ],
+        "python": [
+            "python", "python-django", "computer-science"
+        ],
+        "java": [
+            "java", "computer-science"
+        ],
+        "python development": [
+            "python", "python-django", "computer-science"
+        ]
+    }
+
+    preferred_terms = category_terms.get(domain_text, [])
+
+    if not preferred_terms and domain_text:
+        preferred_terms = [
+            domain_text.replace(" ", "-")
+        ]
+
+    # STEP 1: Fetch all main source URLs FIRST.
+    # Do not follow their links yet.
     for url in urls:
 
         if len(visited) >= MAX_PAGES_PER_RUN:
@@ -430,10 +483,7 @@ def fetch_multiple_pages(urls):
         if not isinstance(url, str):
             continue
 
-        if url in visited:
-            continue
-
-        if not is_safe_public_url(url):
+        if url in visited or not is_safe_public_url(url):
             continue
 
         visited.add(url)
@@ -448,35 +498,74 @@ def fetch_multiple_pages(urls):
             "html": html
         })
 
-        remaining = MAX_PAGES_PER_RUN - len(visited)
-
-        if remaining <= 0:
-            break
-
-        individual_links = discover_internship_links(
+        # Collect links, but do not fetch them yet.
+        links = discover_internship_links(
             html,
             url,
-            max_links=remaining
+            max_links=MAX_PAGES_PER_RUN * 5
         )
 
-        for link in individual_links:
+        for link in links:
+            if link not in visited and link not in discovered_seen:
+                discovered_seen.add(link)
+                discovered_links.append(link)
 
-            if len(visited) >= MAX_PAGES_PER_RUN:
-                break
+    # STEP 2: Sort discovered links.
+    # Relevant Internshala categories come before unrelated pages.
+    def link_priority(link):
+        parsed = urlsplit(link)
+        hostname = (parsed.hostname or "").lower()
+        path = (parsed.path or "").lower()
 
-            if link in visited:
-                continue
+        is_internshala = (
+            hostname == "internshala.com"
+            or hostname.endswith(".internshala.com")
+        )
 
-            visited.add(link)
+        matching_terms = sum(
+            1 for term in preferred_terms
+            if term in path
+        )
 
-            detail_html = fetch_webpage(link)
+        # Lower score is processed first.
+        if is_internshala and matching_terms:
+            return (0, -matching_terms)
 
-            if not detail_html:
-                continue
+        if is_internshala:
+            return (1, 0)
 
-            results.append({
-                "url": link,
-                "html": detail_html
-            })
+        return (2, 0)
+
+    discovered_links.sort(key=link_priority)
+
+    # STEP 3: Fetch discovered pages with remaining page slots.
+    for link in discovered_links:
+
+        if len(visited) >= MAX_PAGES_PER_RUN:
+            break
+
+        if link in visited or not is_safe_public_url(link):
+            continue
+
+        visited.add(link)
+
+        detail_html = fetch_webpage(link)
+
+        if not detail_html:
+            continue
+
+        results.append({
+            "url": link,
+            "html": detail_html
+        })
+
+    print("\n========== PAGE PRIORITY DIAGNOSTICS ==========")
+    print("Requested domain:", domain_text)
+    print("Pages successfully fetched:", len(results))
+
+    for page in results:
+        print(page["url"])
+
+    print("================================================\n")
 
     return results
